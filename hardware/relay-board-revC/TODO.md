@@ -1,5 +1,33 @@
 # revC TODO
 
+## BENCH 2026-12-03 -- first built board on the Bode 100 (DUT: RM concentric, modified)
+
+Board serial 2031373350485704003A0018, firmware 2.0.0. Data: `scripts/output/REVC_DUT_20261203_*`.
+
+Works: relay readback of every config x mode; per-path OSL (LOAD 0.003 %, SHORT < 1 mohm);
+1R check 1.12 ohm (2-wire); terminal pairs clean (A-B, C-D inductive, cross pairs open);
+link loops ~55 nH, column difference 0.3-7 nH; raw reciprocity 0.4-1.7 % at 0.1-1 MHz
+(rev B 6.6 %). All eight Kelvin contacts verified (Kelvin/2-wire ratio per winding 1.000 at
+100 kHz, normalised to the front-end gain 22.2 read on the 100R).
+
+Open:
+- [ ] 10 pF check reads +1.7 pF: standards-column stray outside the OSL (column with nothing
+      selected reads 1.3-2 pF). The check now subtracts it; the column itself rises to 7.4 pF
+      at 50 MHz.
+- [ ] FULL-range OSL mis-corrects above ~20 MHz, drive-dependent: LOAD re-reads 127+10j ohm at
+      50 MHz at 0 dBm, 100.9+1.3j at 13 dBm. Capacitance sweeps now take a USER OSL on their
+      own grid (LOAD within 0.084 % to 50 MHz). Other HF sweeps (Z, 0 dBm) still use FULL.
+- [ ] Config 7 (C33, electrostatic) falls as C(1-(f/65 MHz)^2): 15.6 pF -> 4.2 pF at 50 MHz,
+      with the USER OSL too, in both directions (7/16 similar). Rev B rose with f (series L).
+      Not the Kelvin contacts. Next: config 7 with empty clips, then a known C0G (10-22 pF)
+      across the A/B and C/D clips, to split board from DUT.
+- [ ] Kelvin OSL cannot run: the pre-OSL raw check reads the standards through the 2-wire
+      correction (LOAD 920 ohm, OPEN 1.16 kohm with the x22 front-end). And in Kelvin OPEN the
+      sense buses float (iso open, NO throws open), so OPEN is not the same linear fixture as
+      MEAS -- check whether the Kelvin OSL error model holds before relying on it.
+- [ ] CapacitanceFit global fit: chi2 ~1e4 on this data (rev B RM: 22) -- blocked by the config 7
+      behaviour above.
+
 ## STATUS 2026-10-13 (3) -- routed on two layers, DRC clean, no via in a pad, fab + JLC files generated
 
 Every net is routed by our own router, **tracks on F.Cu and B.Cu only**. DRC: 0 unconnected,

@@ -69,6 +69,8 @@ class MagneticMeasurer:
         # Never inferred from the instrument -- see class docstring.
         self.current_calibration_group = None
         self.current_calibration_file = None
+        #: LOAD re-read of every USER OSL taken by _sweep, in order.
+        self.user_calibration_checks = []
 
         self.visa_session = self.new_visa_session()
 
@@ -241,17 +243,65 @@ class MagneticMeasurer:
                 numpy.array(raw[:number_of_measurement_points]),
                 numpy.array(raw[number_of_measurement_points:]))
 
+    #: USER OSL acceptance: the LOAD standard, re-actuated and re-read on the
+    #: grid it was just calibrated on, must come back within this everywhere.
+    USER_CAL_LOAD_TOLERANCE = 2e-3
+
+    def _user_osl(self, set_standard, calibration_load=100.0):
+        """OSL on the CURRENT sweep grid (Bode "user range" correction).
+
+        The FULL correction interpolates a fixed internal grid and, on the
+        rev C board, mis-reads the LOAD above ~20 MHz by up to 27 % at 0 dBm
+        (0.9 % at 13 dBm). A USER correction is taken on the exact points of
+        the sweep and re-reads LOAD to 0.01 % up to 50 MHz. The instrument
+        drops it as soon as the grid changes and falls back to the FULL one,
+        so it is taken right before the sweep it serves.
+
+        set_standard(mode) puts the fixture on OPEN / SHORT / LOAD / MEAS
+        (RelayBoardController.set_calibration_mode). Returns the LOAD re-read.
+        """
+        session = self.visa_session
+        session.write(f":SENS:CORR:LOAD {calibration_load}")
+        try:
+            for mode, command in (("OPEN", ":SENS:CORR:USER:OPEN"),
+                                  ("SHORT", ":SENS:CORR:USER:SHOR"),
+                                  ("LOAD", ":SENS:CORR:USER:LOAD")):
+                set_standard(mode)
+                session.write(command)
+                session.write("*WAI")
+                session.query("*OPC?")
+            if not _scpi_bool(session.query(":SENS:CORR:USER:ACT?")):
+                raise RuntimeError("USER OSL did not activate")
+            set_standard("OPEN")
+            set_standard("LOAD")
+            frequencies, magnitude, phase = self._acquire(int(session.query(":SENS:SWE:POIN?")))
+        finally:
+            set_standard("MEAS")
+        z = magnitude * numpy.exp(1j * numpy.radians(phase))
+        error = numpy.abs(z - calibration_load) / calibration_load
+        worst = int(numpy.argmax(error))
+        check = {"load_error_max": float(error[worst]), "at_hz": float(frequencies[worst]),
+                 "passed": bool(error[worst] <= self.USER_CAL_LOAD_TOLERANCE)}
+        if not check["passed"]:
+            raise RuntimeError(f"USER OSL: LOAD re-reads {abs(z[worst]):.3f} ohm at "
+                               f"{frequencies[worst]/1e6:.2f} MHz ({error[worst]:.2%})")
+        return check
+
     def _sweep(self, start_frequency, stop_frequency, number_of_measurement_cycles,
-               number_of_measurement_points, source_power_dbm, calc_format, build_columns):
+               number_of_measurement_points, source_power_dbm, calc_format, build_columns,
+               user_calibration=None):
         """Run N cycles and assemble one DataFrame.
 
         Built from a list of frames concatenated once. The old code called
         pandas.concat per ROW, which is O(n^2) and dominated runtime after the
-        instrument itself.
+        instrument itself. user_calibration: a set_standard callable; a USER
+        OSL is taken on this grid first (see _user_osl).
         """
         self._configure_sweep(start_frequency, stop_frequency, number_of_measurement_points,
                               source_power_dbm)
         self.visa_session.write(calc_format)
+        if user_calibration is not None:
+            self.user_calibration_checks.append(self._user_osl(user_calibration))
 
         frames = []
         for measurement_index in range(number_of_measurement_cycles):
@@ -274,14 +324,16 @@ class MagneticMeasurer:
 
     def take_Z_phase_measurement(self, start_frequency=100, stop_frequency=40000000,
                                  number_of_measurement_cycles=1, number_of_measurement_points=201,
-                                 source_power_dbm=None):
-        """Impedance magnitude (ohm) and phase (degrees). :CALC:FORM SLIN."""
+                                 source_power_dbm=None, user_calibration=None):
+        """Impedance magnitude (ohm) and phase (degrees). :CALC:FORM SLIN.
+        user_calibration: set_standard callable -> USER OSL on this grid first."""
         def columns(frequencies, magnitude, phase):
             return {"magnitude": magnitude, "phase": phase}
 
         self.visa_session.write(":CALC:ZPAR:DEF Z")
         return self._sweep(start_frequency, stop_frequency, number_of_measurement_cycles,
-                           number_of_measurement_points, source_power_dbm, ":CALC:FORM SLIN", columns)
+                           number_of_measurement_points, source_power_dbm, ":CALC:FORM SLIN", columns,
+                           user_calibration)
 
     #: Segmented receiver bandwidth for capacitance-grade sweeps. Measured
     #: on the rev B bench (bench_accuracy.py, 2026-10-11): relative noise falls
@@ -292,12 +344,14 @@ class MagneticMeasurer:
     SEGMENTS = ((1e4, 1e5, "30Hz"), (1e5, 1e6, "100Hz"), (1e6, 5e7, "300Hz"))
 
     def take_Z_phase_segmented(self, start_frequency, stop_frequency, number_of_measurement_cycles,
-                               points_per_decade, source_power_dbm=None, segments=None):
+                               points_per_decade, source_power_dbm=None, segments=None,
+                               user_calibration=None):
         """Z/phase sweep built from log segments, each at its own RBW.
 
         Segments are clipped to [start, stop]; a shared edge frequency is
         measured once (by the lower segment). Cycles are interleaved per
         segment, so every cycle covers the whole band before the next.
+        user_calibration: each segment gets its own USER OSL (own grid, own RBW).
         """
         segments = segments or self.SEGMENTS
         saved_bandwidth = self.receiver_bandwidth
@@ -310,7 +364,7 @@ class MagneticMeasurer:
                 points = max(2, int(round(numpy.log10(high / low) * points_per_decade)) + 1)
                 self.receiver_bandwidth = bandwidth
                 data = self.take_Z_phase_measurement(low, high, number_of_measurement_cycles, points,
-                                                     source_power_dbm)
+                                                     source_power_dbm, user_calibration)
                 if frames:
                     data = data[data.frequency > frames[-1].frequency.max() * (1 + 1e-9)]
                 frames.append(data)

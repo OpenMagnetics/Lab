@@ -51,7 +51,10 @@ class MagneticCharacterizer:
                              # electrostatic states sit near 1 Mohm below 1 MHz
                              # (3x lower noise, 3.7x the time); open and short
                              # states are already at 18-90 ppm at 300 Hz.
-                             segmented_configs=(7, 16, 17, 18, 19))
+                             segmented_configs=(7, 16, 17, 18, 19),
+                             # USER OSL on each sweep's own grid: the FULL
+                             # correction drifts above ~20 MHz on rev C.
+                             user_calibration=True)
     CAPACITANCE_CONFIGS = (7, 16, 17, 18, 19, 1, 8, 10, 12, 13, 3, 2, 9, 11, 4, 14, 15, 5, 6)
 
     #: [COG94] III: lower drive at low frequency to avoid core saturation,
@@ -431,26 +434,42 @@ class MagneticCharacterizer:
         # Re-measuring used to overwrite the CSV another recipe had already
         # analysed, so a later --cache run saw a different sweep than the live
         # one and gave slightly different results (eta 1.0032 vs 1.0037).
-        key = (config_number, kind, start, stop, cycles, points, drive_dbm)
+        key = (config_number, kind, start, stop, cycles, points, drive_dbm, self.kelvin)
         if key in self._session_sweeps:
             return self._compensated(self._session_sweeps[key], config_number)
 
         self._verify_dut_identity()
         self._set_config(config_number)
+        # Capacitance-grade sweeps get a USER OSL on their own grid (see
+        # Bode100Analyzer._user_osl); the per-path FULL one stays for the rest.
+        user_calibration = None
+        if kind == "Zhd" and self.auto_calibrate and self.CAPACITANCE_SWEEP.get("user_calibration"):
+            user_calibration = self.relay_board.set_calibration_mode
+            del self.bode_100.user_calibration_checks[:]
         if kind == "Zhd" and config_number in self.CAPACITANCE_SWEEP.get("segmented_configs", ()):
             data = self.bode_100.take_Z_phase_segmented(
-                start, stop, cycles, self.CAPACITANCE_SWEEP["points_per_decade"], drive_dbm)
-            data.to_csv(path, index=False)
-            self._session_sweeps[key] = data
-            return self._compensated(data, config_number)
-        method = {"RL": self.bode_100.take_Rs_Ls_measurement,
-                  "Z": self.bode_100.take_Z_phase_measurement,
-                  "Zhd": self.bode_100.take_Z_phase_measurement,
-                  "Cs": self.bode_100.take_Cs_measurement}[kind]
-        data = method(start_frequency=start, stop_frequency=stop,
-                      number_of_measurement_cycles=cycles,
-                      number_of_measurement_points=points,
-                      source_power_dbm=drive_dbm)
+                start, stop, cycles, self.CAPACITANCE_SWEEP["points_per_decade"], drive_dbm,
+                user_calibration=user_calibration)
+        elif kind == "Zhd":
+            data = self.bode_100.take_Z_phase_measurement(
+                start_frequency=start, stop_frequency=stop, number_of_measurement_cycles=cycles,
+                number_of_measurement_points=points, source_power_dbm=drive_dbm,
+                user_calibration=user_calibration)
+        else:
+            method = {"RL": self.bode_100.take_Rs_Ls_measurement,
+                      "Z": self.bode_100.take_Z_phase_measurement,
+                      "Cs": self.bode_100.take_Cs_measurement}[kind]
+            data = method(start_frequency=start, stop_frequency=stop,
+                          number_of_measurement_cycles=cycles,
+                          number_of_measurement_points=points,
+                          source_power_dbm=drive_dbm)
+        if user_calibration is not None:
+            checks = list(self.bode_100.user_calibration_checks)
+            worst = max(checks, key=lambda c: c["load_error_max"])
+            print(f"    USER OSL on the sweep grid ({len(checks)} segment(s)): LOAD within "
+                  f"{worst['load_error_max']:.3%} (worst at {worst['at_hz']/1e6:.2f} MHz)")
+            path.with_suffix(".usercal.json").write_text(json.dumps(
+                {"correction": "USER", "drive_dbm": drive_dbm, "segments": checks}, indent=2))
         data.to_csv(path, index=False)
         self._session_sweeps[key] = data
         return self._compensated(data, config_number)
