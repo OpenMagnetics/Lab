@@ -425,8 +425,11 @@ class MagneticCharacterizer:
         if self.kelvin:
             self._two_wire_source_power = getattr(self, "_two_wire_source_power", self.bode_100.source_power)
             self.bode_100.source_power = min(self._two_wire_source_power, self.KELVIN_MAX_DRIVE_DBM)
-        elif hasattr(self, "_two_wire_source_power"):
-            self.bode_100.source_power = self._two_wire_source_power
+            self.bode_100.max_source_power_dbm = self.KELVIN_MAX_DRIVE_DBM
+        else:
+            self.bode_100.max_source_power_dbm = None
+            if hasattr(self, "_two_wire_source_power"):
+                self.bode_100.source_power = self._two_wire_source_power
 
     def measure(self, config_number, kind="RL", allow_use_cache=False, band=None,
                 cycles=2, points=201, drive_dbm=None):
@@ -650,6 +653,11 @@ class MagneticCharacterizer:
         if store and store.entry(self._compensation_key(config_number)):
             return 0.0, 0.0     # the clamp-plane compensation already includes it
         driven, shorted = corrections[config_number]
+        if getattr(self, "kelvin", False):
+            # Kelvin senses the driven port at its clamps, so the driven pair's
+            # column path drops out; the link that shorts the far winding is
+            # still in that winding's loop.
+            return paths[shorted]["link_loop"]["L_h"], paths[shorted]["link_loop"]["R_ohm"]
         L = paths[driven]["other_column"]["L_h"] + paths[shorted]["link_loop"]["L_h"]
         R = paths[driven]["other_column"]["R_ohm"] + paths[shorted]["link_loop"]["R_ohm"]
         return L, R
@@ -735,7 +743,10 @@ class MagneticCharacterizer:
         """
         print("\n-- Drive linearity (amplitude permeability) --")
         sweeps = {}
-        for dbm in self.DRIVE_LEVELS_DBM:
+        # Kelvin: the front-end clips above 0 dBm, so only the levels it takes.
+        levels = tuple(d for d in self.DRIVE_LEVELS_DBM
+                       if not getattr(self, "kelvin", False) or d <= self.KELVIN_MAX_DRIVE_DBM)
+        for dbm in levels:
             path = self._cache_path(config_number, f"RL_drive{dbm:+d}dBm")
             if allow_use_cache and path.exists():
                 sweeps[dbm] = pandas.read_csv(path)
@@ -750,24 +761,24 @@ class MagneticCharacterizer:
 
         reference = 10_000.0
         inductance = {dbm: self.value_at(data, reference, "inductance")[1] for dbm, data in sweeps.items()}
-        lowest = min(self.DRIVE_LEVELS_DBM)
-        small = [dbm for dbm in self.DRIVE_LEVELS_DBM
+        lowest = min(levels)
+        small = [dbm for dbm in levels
                  if abs(inductance[dbm] / inductance[lowest] - 1) <= self.SMALL_SIGNAL_TOLERANCE]
         self.small_signal_dbm = max(small)
-        for dbm in self.DRIVE_LEVELS_DBM:
+        for dbm in levels:
             print(f"  {dbm:+4d} dBm: L(10 kHz) = {inductance[dbm]*1e6:9.3f} uH"
                   f"{'   <- small-signal drive' if dbm == self.small_signal_dbm else ''}")
-        worst = abs(inductance[max(self.DRIVE_LEVELS_DBM)] / inductance[lowest] - 1)
+        worst = abs(inductance[max(levels)] / inductance[lowest] - 1)
         self.results["drive_linearity"] = {
-            "levels_dbm": list(self.DRIVE_LEVELS_DBM),
-            "L_10kHz": [inductance[d] for d in self.DRIVE_LEVELS_DBM],
+            "levels_dbm": list(levels),
+            "L_10kHz": [inductance[d] for d in levels],
             "small_signal_dbm": self.small_signal_dbm,
         }
         self.results["linearity_deviation"] = worst
         passed = worst <= 0.02
         if not passed:
             self.warn(f"Inductance rises {worst*100:.1f}% from {lowest:+d} to "
-                      f"{max(self.DRIVE_LEVELS_DBM):+d} dBm (amplitude permeability). Inductances are "
+                      f"{max(levels):+d} dBm (amplitude permeability). Inductances are "
                       f"reported at {self.small_signal_dbm:+d} dBm, the highest small-signal level.")
         return passed
 

@@ -4,7 +4,7 @@ model and report of the rev B bring-up is reproducible from here.
 
     python bench.py server                 start the Bode 100 SCPI server (foreground)
     python bench.py check                  instruments up? relay word readback for every config
-    python bench.py characterize REF [--describe "T26 3C90 10+10 turns"] [--offline]
+    python bench.py characterize REF [--describe "T26 3C90 10+10 turns"] [--offline] [--kelvin]
     python bench.py report REF [--before OLDREF]
     python bench.py spice REF              .lib (small-signal + broadband) and model-vs-data CSV
     python bench.py board-info             relay board identity, serial, temperature, coil supply, wear
@@ -145,6 +145,8 @@ def cmd_characterize(arguments):
         command += ["--port", arguments.port]
     if arguments.describe:
         command += ["--describe", arguments.describe]
+    if arguments.kelvin:
+        command.append("--kelvin")
     if arguments.offline:
         command.append("--offline")
     elif arguments.cache:
@@ -266,6 +268,7 @@ def main():
     p.add_argument("--describe")
     p.add_argument("--cache", action="store_true")
     p.add_argument("--offline", action="store_true")
+    p.add_argument("--kelvin", action="store_true", help="rev C: 4-wire through the front-end (<= -10 dBm)")
     p.set_defaults(func=cmd_characterize)
     p = sub.add_parser("report")
     p.add_argument("reference")

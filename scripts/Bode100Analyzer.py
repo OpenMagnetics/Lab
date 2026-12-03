@@ -69,6 +69,9 @@ class MagneticMeasurer:
         # Never inferred from the instrument -- see class docstring.
         self.current_calibration_group = None
         self.current_calibration_file = None
+        #: Hard ceiling on the source level (rev C Kelvin front-end clips above
+        #: ~0 dBm); None = no limit. Set by MagneticCharacterizer.set_kelvin.
+        self.max_source_power_dbm = None
         #: LOAD re-read of every USER OSL taken by _sweep, in order.
         self.user_calibration_checks = []
 
@@ -202,6 +205,8 @@ class MagneticMeasurer:
     def _configure_sweep(self, start_frequency, stop_frequency, number_of_measurement_points,
                          source_power_dbm=None):
         power = self.source_power if source_power_dbm is None else source_power_dbm
+        if self.max_source_power_dbm is not None:
+            power = min(power, self.max_source_power_dbm)
         session = self.visa_session
         session.write(f":SENS:FREQ:STAR {start_frequency}")
         session.write(f":SENS:FREQ:STOP {stop_frequency}")
