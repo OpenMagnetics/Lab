@@ -288,6 +288,8 @@ class MagneticMeasurer:
         check = {"load_error_max": float(error[worst]), "at_hz": float(frequencies[worst]),
                  "passed": bool(error[worst] <= self.USER_CAL_LOAD_TOLERANCE)}
         if not check["passed"]:
+            # (rev C Kelvin at -10 dBm scatters ~0.3 % at 0.1-1 MHz: the
+            # characterizer raises the tolerance for that mode)
             raise RuntimeError(f"USER OSL: LOAD re-reads {abs(z[worst]):.3f} ohm at "
                                f"{frequencies[worst]/1e6:.2f} MHz ({error[worst]:.2%})")
         return check

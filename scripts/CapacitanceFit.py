@@ -764,8 +764,19 @@ def magnetic_summary(result):
 # pairs) cancels at every frequency, plus electrostatic-only states, so they
 # hold regardless.
 
-def load_admittance(output_path, reference, number, kind="Zhd"):
-    """(frequency, Y per cycle) for one cached sweep."""
+#: Secondary clamped reversed (C and D swapped): the physical sweep that
+#: holds each LOGICAL configuration (dots on A and C). Every configuration
+#: not listed maps onto itself (two-terminal impedances are symmetric, and
+#: C/D appear together in it).
+SWAP_CD_CONFIGS = {5: 6, 6: 5, 8: 12, 12: 8, 10: 13, 13: 10, 14: 15, 15: 14}
+
+
+def load_admittance(output_path, reference, number, kind="Zhd", swap_cd=False):
+    """(frequency, Y per cycle) for one cached sweep. kind "Zhd_K" reads the
+    Kelvin sweeps; swap_cd reads logical configuration `number` from the
+    physical sweep that holds it when the secondary was clamped reversed."""
+    if swap_cd:
+        number = SWAP_CD_CONFIGS.get(number, number)
     name = rbc.CONFIGS[number]["name"]
     path = os.path.join(output_path, f"{reference}_cfg{number:02d}_{name}_{kind}.csv")
     data = pandas.read_csv(path).sort_values(["measurement_index", "frequency"])
@@ -801,7 +812,7 @@ def effective_capacitance(frequency, admittance):
     return admittance.imag / (2 * numpy.pi * frequency)
 
 
-def electrostatic_states(output_path, reference, band=(1e5, 5e6), kind="Zhd"):
+def electrostatic_states(output_path, reference, band=(1e5, 5e6), kind="Zhd", swap_cd=False):
     """Configs 7, 16-19 (windings shorted on themselves, no magnetics).
 
     7 and 16 give C33 directly, and because every node sits at 0 or 1 V no
@@ -813,7 +824,7 @@ def electrostatic_states(output_path, reference, band=(1e5, 5e6), kind="Zhd"):
     """
     measured = {}
     for number in (7, 16, 17, 18, 19):
-        f, Y = load_admittance(output_path, reference, number, kind)
+        f, Y = load_admittance(output_path, reference, number, kind, swap_cd=swap_cd)
         keep = (f >= band[0]) & (f <= band[1])
         c = effective_capacitance(f, Y)[:, keep].mean(axis=0) / PICO
         measured[number] = (float(numpy.median(c)), float(numpy.std(c)))
@@ -833,7 +844,7 @@ OPEN_FAMILY = {"AC": 10, "BC": 12, "AD": 13, "floating": 1}
 OPEN_REFERENCE = 8
 
 
-def open_differences(output_path, reference, band=(1e6, 8e6), kind="Zhd"):
+def open_differences(output_path, reference, band=(1e6, 8e6), kind="Zhd", swap_cd=False):
     """C(link) - C(B-D) for each open-circuit link, core-free.
 
     [BLA94] Table 1 with eta ~ 1 predicts AC-BD = 0, BC-BD = C33 - 2u,
@@ -841,11 +852,11 @@ def open_differences(output_path, reference, band=(1e6, 8e6), kind="Zhd"):
     table's sign convention), so these four numbers both measure u and test
     the fixture (AC-BD is zero for any lumped DUT: same node voltages).
     """
-    f, Yref = load_admittance(output_path, reference, OPEN_REFERENCE, kind)
+    f, Yref = load_admittance(output_path, reference, OPEN_REFERENCE, kind, swap_cd=swap_cd)
     keep = (f >= band[0]) & (f <= band[1])
     out = {"frequency": f}
     for label, number in OPEN_FAMILY.items():
-        _, Y = load_admittance(output_path, reference, number, kind)
+        _, Y = load_admittance(output_path, reference, number, kind, swap_cd=swap_cd)
         d = effective_capacitance(f, Y - Yref) / PICO              # per cycle
         mean = d.mean(axis=0)
         out[label] = {"spectrum": mean, "value": float(numpy.median(mean[keep])),
@@ -862,7 +873,7 @@ SHORT_PAIRS = {
 }
 
 
-def short_pair_difference(output_path, reference, pair, band=(1e6, 8e6), base_pf=15.0, kind="Zhd"):
+def short_pair_difference(output_path, reference, pair, band=(1e6, 8e6), base_pf=15.0, kind="Zhd", swap_cd=False):
     """Capacitance difference of two shorted states with the leakage cancelled.
 
     Both states put the same leakage impedance Z_L(f) between the driven
@@ -873,8 +884,8 @@ def short_pair_difference(output_path, reference, pair, band=(1e6, 8e6), base_pf
     C_a is not (it trades against Z_L), so it is scanned by the caller.
     """
     a, b, _ = SHORT_PAIRS[pair]
-    f, Ya = load_admittance(output_path, reference, a, kind)
-    _, Yb = load_admittance(output_path, reference, b, kind)
+    f, Ya = load_admittance(output_path, reference, a, kind, swap_cd=swap_cd)
+    _, Yb = load_admittance(output_path, reference, b, kind, swap_cd=swap_cd)
     keep = (f >= band[0]) & (f <= band[1])
     w = 2 * numpy.pi * f[keep]
     ya, yb = Ya.mean(axis=0)[keep], Yb.mean(axis=0)[keep]
@@ -891,15 +902,15 @@ def short_pair_difference(output_path, reference, pair, band=(1e6, 8e6), base_pf
             "rms_relative": float(numpy.sqrt(numpy.mean(residuals(s.x) ** 2)))}
 
 
-def differential_summary(output_path, reference, kind="Zhd"):
+def differential_summary(output_path, reference, kind="Zhd", swap_cd=False):
     """Everything the differential estimators give, with a systematic spread
     taken over analysis bands and the unidentifiable shared short level."""
-    states = electrostatic_states(output_path, reference, kind=kind)
+    states = electrostatic_states(output_path, reference, kind=kind, swap_cd=swap_cd)
     C33 = states["measured_pf"][7][0]
     C33_rev = states["measured_pf"][16][0]
 
     bands = ((5e5, 6e6), (1e6, 8e6), (1e6, 12e6), (2e6, 12e6))
-    opens = [open_differences(output_path, reference, band, kind) for band in bands]
+    opens = [open_differences(output_path, reference, band, kind, swap_cd=swap_cd) for band in bands]
     open_values = {k: numpy.array([o[k]["value"] for o in opens]) for k in OPEN_FAMILY}
     # Guarded measurement: an isolated floating clamp at potential v adds
     # c_H*(1-v)^2 through its coupling to HI and c_G*v*(v-1) through its
@@ -912,8 +923,8 @@ def differential_summary(output_path, reference, kind="Zhd"):
     # Series aiding (config 5) puts the LINK node at 1/2: 4*Y_Lcum - Y_BC
     # is zero for the DUT itself and leaves C_LH + C_LL - C_LG of the LINK
     # rail, minus the clamp terms BC carries.
-    f5, Y5 = load_admittance(output_path, reference, 5, kind)
-    _, Y12 = load_admittance(output_path, reference, 12, kind)
+    f5, Y5 = load_admittance(output_path, reference, 5, kind, swap_cd=swap_cd)
+    _, Y12 = load_admittance(output_path, reference, 12, kind, swap_cd=swap_cd)
     window = (f5 >= 1e6) & (f5 <= 8e6)
     identity = effective_capacitance(f5, 4 * Y5.mean(axis=0) - Y12.mean(axis=0))[window] / PICO
     link_ground = -(float(numpy.median(identity)) + 4.0 * float(numpy.mean(clamp_H))
@@ -922,8 +933,8 @@ def differential_summary(output_path, reference, kind="Zhd"):
     C13s, C23s, dLs, rms = [], [], {"primary": [], "secondary": []}, {"primary": [], "secondary": []}
     for band in bands:
         for base in (5.0, 15.0, 25.0):
-            p = short_pair_difference(output_path, reference, "primary", band, base, kind)
-            s = short_pair_difference(output_path, reference, "secondary", band, base, kind)
+            p = short_pair_difference(output_path, reference, "primary", band, base, kind, swap_cd=swap_cd)
+            s = short_pair_difference(output_path, reference, "secondary", band, base, kind, swap_cd=swap_cd)
             # Table sign convention: A-C link adds C33 + 2*C13 on the primary
             # side and C33 - 2*C23 on the secondary side.
             C13s.append((p["dC_pf"] - C33) / 2.0)
@@ -952,7 +963,7 @@ def differential_summary(output_path, reference, kind="Zhd"):
         "C23": stat(C23s),
         "u_short": stat(C13s + C23s),
         "fixture_dL_nh": {k: stat(v) for k, v in dLs.items()},
-        **_self_capacitances(output_path, reference, kind, C33, numpy.mean(C13s), numpy.mean(C23s)),
+        **_self_capacitances(output_path, reference, kind, C33, numpy.mean(C13s), numpy.mean(C23s), swap_cd),
         "short_pair_rms": {k: stat(v) for k, v in rms.items()},
         "open_spectra": opens[1],
     }
@@ -974,8 +985,8 @@ def differential_summary(output_path, reference, kind="Zhd"):
 
 def shorted_self_capacitance(output_path, reference, number, kind="Zhd",
                              bands=((3e6, 30e6), (3e6, 40e6), (5e6, 45e6)),
-                             series_nh=(0.0, 60.0, 120.0)):
-    f, Y = load_admittance(output_path, reference, number, kind)
+                             series_nh=(0.0, 60.0, 120.0), swap_cd=False):
+    f, Y = load_admittance(output_path, reference, number, kind, swap_cd=swap_cd)
     y_all = Y.mean(axis=0)
     values = []
     for band in bands:
@@ -1013,7 +1024,7 @@ def branches_from_blache(c):
     return {"AB": AB, "CD": CD, "AC": AC, "AD": AD, "BC": BC, "BD": BD}
 
 
-def _self_capacitances(output_path, reference, kind, C33, C13, C23):
+def _self_capacitances(output_path, reference, kind, C33, C13, C23, swap_cd=False):
     """C11, C22 from the shorted states, S from the open state, C12 from S.
 
     S = C11 + eta^2 C22 + 2 eta C12 (eta ~ 1 here) is taken as the maximum of
@@ -1021,9 +1032,9 @@ def _self_capacitances(output_path, reference, kind, C33, C13, C23):
     term is <= 0), and on a ferrite whose permittivity relaxes it is the
     value near the first resonance rather than a constant.
     """
-    C11 = shorted_self_capacitance(output_path, reference, 9, kind)
-    C22 = shorted_self_capacitance(output_path, reference, 14, kind)
-    f, Y = load_admittance(output_path, reference, OPEN_REFERENCE, kind)
+    C11 = shorted_self_capacitance(output_path, reference, 9, kind, swap_cd=swap_cd)
+    C22 = shorted_self_capacitance(output_path, reference, 14, kind, swap_cd=swap_cd)
+    f, Y = load_admittance(output_path, reference, OPEN_REFERENCE, kind, swap_cd=swap_cd)
     c = effective_capacitance(f, Y).mean(axis=0) / PICO
     window = (f >= 1e6) & (f <= 10e6)
     S = float(c[window].max())

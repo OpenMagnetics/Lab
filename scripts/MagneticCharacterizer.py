@@ -426,8 +426,11 @@ class MagneticCharacterizer:
             self._two_wire_source_power = getattr(self, "_two_wire_source_power", self.bode_100.source_power)
             self.bode_100.source_power = min(self._two_wire_source_power, self.KELVIN_MAX_DRIVE_DBM)
             self.bode_100.max_source_power_dbm = self.KELVIN_MAX_DRIVE_DBM
+            # USER-OSL LOAD re-read: Kelvin at -10 dBm scatters ~0.3 % at 0.1-1 MHz.
+            self.bode_100.USER_CAL_LOAD_TOLERANCE = 5e-3
         else:
             self.bode_100.max_source_power_dbm = None
+            self.bode_100.USER_CAL_LOAD_TOLERANCE = type(self.bode_100).USER_CAL_LOAD_TOLERANCE
             if hasattr(self, "_two_wire_source_power"):
                 self.bode_100.source_power = self._two_wire_source_power
 
@@ -905,8 +908,12 @@ class MagneticCharacterizer:
         print(f"  r2   = {r2_secondary*1e3:.2f} mohm   secondary winding, as measured")
         print(f"         {r2_circuit*1e3:.2f} mohm   the same, referred to the primary "
               f"(/{eta**2:.3f})")
-        self.warn("r1/r2 include the fixture: one isolation-relay contact plus clamp "
-                  "wiring sit outside the calibration plane (order 100 mohm).")
+        if getattr(self, "kelvin", False):
+            self.warn("r1/r2 in Kelvin mode: sensed at the clamps, fixture excluded; at -10 dBm "
+                      "the SHORT repeats to a few mohm, so mohm windings need a DC 4-wire meter.")
+        else:
+            self.warn("r1/r2 include the fixture: one isolation-relay contact plus clamp "
+                      "wiring sit outside the calibration plane (order 100 mohm).")
 
         losses = {"r1": r1, "r2_secondary": r2_secondary, "r2_primary_referred": r2_circuit,
                   "Rp": Rp, "r1_plateau_flatness": flat1, "r2_plateau_flatness": flat2}
@@ -939,11 +946,19 @@ class MagneticCharacterizer:
         print("\n-- Capacitances (differential) --")
         for number in self.CAPACITANCE_CONFIGS:
             self.measure(number, "Zhd", allow_use_cache)
-        summary = cfit.differential_summary(str(self.output_path), self.reference)
+        # Kelvin sweeps carry a _K suffix; a secondary clamped reversed (found by
+        # characterize_inductance) is relabelled onto the dot convention, or the
+        # open-link family and the secondary short pair read the wrong states.
+        kind = "Zhd_K" if getattr(self, "kelvin", False) else "Zhd"
+        swap_cd = bool((self.results.get("magnetic") or {}).get("dot_convention_swapped"))
+        if swap_cd:
+            print("  secondary clamped reversed: configurations relabelled C<->D")
+        summary = cfit.differential_summary(str(self.output_path), self.reference, kind=kind, swap_cd=swap_cd)
+        summary["swap_cd"] = swap_cd
         estat = summary["electrostatic"]
         spectra = summary.pop("open_spectra")
         f = spectra["frequency"]
-        _, Y_open = cfit.load_admittance(str(self.output_path), self.reference, cfit.OPEN_REFERENCE)
+        _, Y_open = cfit.load_admittance(str(self.output_path), self.reference, cfit.OPEN_REFERENCE, kind)
         c_open = cfit.effective_capacitance(f, Y_open).mean(axis=0) / cfit.PICO
         window = (f >= 1e6) & (f <= 10e6)
         summary["self_capacitance_lower_bound_pf"] = float(c_open[window].max())
