@@ -103,7 +103,13 @@ def measurement_word(config, kelvin=False):
 def calibration_word(config, mode, kelvin=False):
     """Relay word for an OSL standard in the exact state of ``config``.
 
-    OPEN   every terminal isolated; the buses end on open NO throws.
+    OPEN   every terminal isolated; the buses end on open NO throws. In
+           Kelvin mode the 2-wire tie stays CLOSED (CH1 still on the
+           front-end): with the clamps isolated the sense buses would float
+           and the front-end would read ~0 V, which is not what an open DUT
+           presents. An open DUT carries no current, so its sense terminals
+           sit exactly on the force rails -- which is what the tie gives
+           (bench 2026-12-03: OPEN read 1.16 kohm with floating sense).
     SHORT  isolated + the first HI terminal's LO relay: its bus bridges the
            force rails; in Kelvin mode both sense rails sit on its sense bus.
     LOAD   isolated + the standards column with R5 (100R) selected.
@@ -119,7 +125,9 @@ def calibration_word(config, mode, kelvin=False):
         standard = {"LOAD": "R100", "CHECK_R1": "R1", "CHECK_C10": "C10"}[mode]
         word = _bit(_bit(word, LOAD_HI_BIT), LOAD_LO_BIT)
         word = _bit(word, STANDARD_BITS[standard])
-    elif mode != "OPEN":
+    elif mode == "OPEN":
+        word &= ~(1 << KELVIN_TIE_BIT)
+    else:
         raise ValueError(f"unknown calibration mode {mode!r}")
     return word
 

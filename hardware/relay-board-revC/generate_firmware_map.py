@@ -89,6 +89,7 @@ def main():
 #define CONFIG_COUNT {len(rbc.CONFIGS)}u
 #define MAX_ENERGIZED {b2.MAX_ENERGIZED}u
 #define MASK_KELVIN 0x{kelvin:06X}u
+#define MASK_CH1_KELVIN 0x{1 << b2.CH1_KELVIN_BIT:06X}u
 #define MASK_ISOLATION 0x{sum(1 << b for b in b2.ISOLATE_BITS.values()):06X}u
 
 /* GPIO per relay K1..K{b2.RELAY_COUNT}: 16 * port + bit, port A=0, B=1, C=2, F=3. */

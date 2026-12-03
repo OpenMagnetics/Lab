@@ -98,7 +98,7 @@ class MagneticCharacterizer:
             self.relay_board = rbc.RelayBoardController(com_port=relay_board_port)
             self.relay_board.reset()
             if kelvin:
-                self.relay_board.set_kelvin(True)
+                self.set_kelvin(True)
         except Exception as error:
             self.offline = True
             print(f"\n*** No instruments ({type(error).__name__}: {error})")
@@ -293,7 +293,9 @@ class MagneticCharacterizer:
         if getattr(self.relay_board, "revision", "revB") != "revC":
             return None
         def read(quantity):
-            band = (1e4, 1e5) if quantity == "resistance" else (1e5, 1e6)
+            # Kelvin runs at <= -10 dBm, too little for a 10 pF below 1 MHz
+            # (it reads -70..-200 pF there); 1-10 MHz is quiet in both modes.
+            band = (1e4, 1e5) if quantity == "resistance" else                 ((1e6, 1e7) if getattr(self, "kelvin", False) else (1e5, 1e6))
             data = tm.average_cycles(self.bode_100.take_Z_phase_measurement(
                 start_frequency=band[0], stop_frequency=band[1], number_of_measurement_cycles=2,
                 number_of_measurement_points=11, source_power_dbm=self.bode_100.source_power))
@@ -311,7 +313,12 @@ class MagneticCharacterizer:
                 # boards: read it with no standard selected and take it off.
                 import RelayMapRevC
                 word = self.relay_board._calibration_word(rbc.CONFIGS[self.relay_board.current_config], mode)
-                self.relay_board._apply_word(word & ~(1 << RelayMapRevC.STANDARD_BITS["C10"]))
+                word &= ~(1 << RelayMapRevC.STANDARD_BITS["C10"])
+                if getattr(self, "kelvin", False):
+                    # Nothing selected leaves the column's sense floating; as for
+                    # the Kelvin OPEN, the tie puts it on the force rails.
+                    word &= ~(1 << RelayMapRevC.KELVIN_TIE_BIT)
+                self.relay_board._apply_word(word)
                 value -= read(quantity)
             tolerance = tol_k if self.kelvin else tol_2w
             ok = abs(value - nominal) <= tolerance * nominal
@@ -342,7 +349,10 @@ class MagneticCharacterizer:
             # hangs), so the raw check needs one already on the instrument.
             # On the first path of a session there is none: check the
             # standards through the fresh OSL instead, before it is stored.
-            check_before_osl = self.bode_100.is_calibrated()
+            # In Kelvin mode CH1 comes from the x22 front-end, so whatever
+            # correction the instrument holds (a 2-wire one, or another path's)
+            # says nothing about raw Kelvin readings: check through the fresh OSL.
+            check_before_osl = self.bode_100.is_calibrated() and not getattr(self, "kelvin", False)
             standards = self._check_standards(path) if check_before_osl else None
 
             # The correction belongs to the measurement method active when it
@@ -403,6 +413,21 @@ class MagneticCharacterizer:
         self.bode_100.current_calibration_file = calibration_file
         print(f"    stored {os.path.basename(calibration_file)}")
 
+    #: Rev C Kelvin front-end (x22 to CH1) compresses above ~0 dBm: the 100R
+    #: reads 2246 raw at 0 dBm, 1898 at +6, 918 at +13 (bench 2026-12-03), and
+    #: the Bode rejects a FULL OSL taken at 0 dBm or above. -10 dBm leaves 10 dB.
+    KELVIN_MAX_DRIVE_DBM = -10
+
+    def set_kelvin(self, enabled):
+        """Rev C: switch 2-wire / Kelvin (board relays, drive cap, cal names)."""
+        self.kelvin = bool(enabled)
+        self.relay_board.set_kelvin(self.kelvin)
+        if self.kelvin:
+            self._two_wire_source_power = getattr(self, "_two_wire_source_power", self.bode_100.source_power)
+            self.bode_100.source_power = min(self._two_wire_source_power, self.KELVIN_MAX_DRIVE_DBM)
+        elif hasattr(self, "_two_wire_source_power"):
+            self.bode_100.source_power = self._two_wire_source_power
+
     def measure(self, config_number, kind="RL", allow_use_cache=False, band=None,
                 cycles=2, points=201, drive_dbm=None):
         """Acquire (or load) one sweep. kind is 'RL', 'Z', 'Cs' or 'Zhd'
@@ -414,6 +439,8 @@ class MagneticCharacterizer:
         if drive_dbm is None:
             low = getattr(self, "small_signal_dbm", self.DRIVE_LOW_BAND_DBM)
             drive_dbm = low if start < 1000 else self.DRIVE_HIGH_BAND_DBM
+        if getattr(self, "kelvin", False):
+            drive_dbm = min(drive_dbm, self.KELVIN_MAX_DRIVE_DBM)
 
         # Low-band RL sweeps at a non-default drive get their own cache name,
         # so a small-signal run never reads a 0 dBm file (older caches, all
@@ -434,7 +461,7 @@ class MagneticCharacterizer:
         # Re-measuring used to overwrite the CSV another recipe had already
         # analysed, so a later --cache run saw a different sweep than the live
         # one and gave slightly different results (eta 1.0032 vs 1.0037).
-        key = (config_number, kind, start, stop, cycles, points, drive_dbm, self.kelvin)
+        key = (config_number, kind, start, stop, cycles, points, drive_dbm, getattr(self, "kelvin", False))
         if key in self._session_sweeps:
             return self._compensated(self._session_sweeps[key], config_number)
 

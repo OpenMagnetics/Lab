@@ -25,6 +25,7 @@
 #define CONFIG_COUNT 19u
 #define MAX_ENERGIZED 16u
 #define MASK_KELVIN 0x600000u
+#define MASK_CH1_KELVIN 0x400000u
 #define MASK_ISOLATION 0x003C00u
 
 /* GPIO per relay K1..K23: 16 * port + bit, port A=0, B=1, C=2, F=3. */

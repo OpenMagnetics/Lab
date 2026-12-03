@@ -388,7 +388,12 @@ static uint32_t compose_word(void)
     } else if (cal_mode == CAL_MODE_LOAD) {
         word = cal_load_table[index];
     }
-    return kelvin_mode ? (word | MASK_KELVIN) : word;
+    if (!kelvin_mode) {
+        return word;
+    }
+    /* Kelvin OPEN keeps the 2-wire tie closed: an open DUT's sense terminals
+     * sit on the force rails (scripts/RelayMapRevC.py calibration_word). */
+    return (cal_mode == CAL_MODE_OPEN) ? (word | MASK_CH1_KELVIN) : (word | MASK_KELVIN);
 }
 
 int scpi_action_set_kelvin(uint32_t state)

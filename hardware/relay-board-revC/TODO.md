@@ -19,12 +19,22 @@ Open:
       own grid (LOAD within 0.084 % to 50 MHz). Other HF sweeps (Z, 0 dBm) still use FULL.
 - [ ] Config 7 (C33, electrostatic) falls as C(1-(f/65 MHz)^2): 15.6 pF -> 4.2 pF at 50 MHz,
       with the USER OSL too, in both directions (7/16 similar). Rev B rose with f (series L).
-      Not the Kelvin contacts. Next: config 7 with empty clips, then a known C0G (10-22 pF)
-      across the A/B and C/D clips, to split board from DUT.
-- [ ] Kelvin OSL cannot run: the pre-OSL raw check reads the standards through the 2-wire
-      correction (LOAD 920 ohm, OPEN 1.16 kohm with the x22 front-end). And in Kelvin OPEN the
-      sense buses float (iso open, NO throws open), so OPEN is not the same linear fixture as
-      MEAS -- check whether the Kelvin OSL error model holds before relying on it.
+      Not the Kelvin contacts. In Kelvin mode it is much flatter (15.4 / 15.1 / 14.4 / 13.1 /
+      9.1 pF at 10 / 19 / 31 / 39 / 50 MHz vs 2-wire 15.1 / 14.3 / 12.0 / 8.6 / 3.4): mostly the
+      2-wire force path beyond the iso plane, i.e. board, not DUT. Next: empty clips, known C0G.
+- [x] Kelvin OSL works (2026-12-03). Three fixes: (1) Kelvin OPEN keeps the 2-wire tie closed
+      (with the clamps isolated the sense buses floated and the front-end read ~0 V, not what an
+      open DUT presents; RelayMapRevC, firmware compose_word, verify_board check); (2) standards
+      checked through the fresh OSL in Kelvin mode; (3) Kelvin drive capped at -10 dBm.
+      Kelvin checks: 1R 1.007-1.008 ohm, 10 pF 9.6-10.0 pF (read at 1-10 MHz, column read with
+      the tie closed). Windings: r1 14 mohm, r2 9 mohm at 1 kHz (2-wire: 135 / 153 mohm).
+- [ ] Kelvin front-end compresses above ~0 dBm (x22 to CH1): 100R reads 2246 raw at 0 dBm, 1898
+      at +6, 918 at +13; the Bode rejects a FULL OSL taken at >= 0 dBm. Kelvin is capped at
+      -10 dBm (23 dB below the +13 dBm the 2-wire capacitance sweeps use), so high impedances
+      below ~1 MHz are noisy in Kelvin. Rev D: lower the front-end gain (~x2-4) or add an
+      attenuator so Kelvin can use the full drive.
+- [ ] 2-wire 1R check drifted 1.12 -> 1.17-1.19 ohm within 2 h (two paths fail +/-15 %): contact
+      resistance outside the OSL. Use Kelvin for resistances.
 - [ ] CapacitanceFit global fit: chi2 ~1e4 on this data (rev B RM: 22) -- blocked by the config 7
       behaviour above.
 

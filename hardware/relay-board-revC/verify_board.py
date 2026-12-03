@@ -205,6 +205,9 @@ def check_calibration_paths(pin_to_net, components):
                 bridged = union.together("/RAIL_HI", "/RAIL_LO")
                 if mode == "OPEN" and bridged:
                     fail(f"{tag} OPEN: rails bridged")
+                if mode == "OPEN" and kelvin and not (union.together("/SNS_HI", "/RAIL_HI")
+                                                      and union.together("/SNS_LO", "/RAIL_LO")):
+                    fail(f"{tag} OPEN: sense rails not on the force rails (an open DUT's are)")
                 if mode == "SHORT":
                     hi = config["HI"][0]
                     if not bridged:
