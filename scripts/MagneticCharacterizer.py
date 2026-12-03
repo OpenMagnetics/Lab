@@ -289,16 +289,27 @@ class MagneticCharacterizer:
         """Rev C: read the 1R and 10 pF standards through the fresh OSL."""
         if getattr(self.relay_board, "revision", "revB") != "revC":
             return None
-        results = {}
-        for mode, (quantity, nominal, tol_2w, tol_k) in self.CHECK_STANDARDS.items():
-            self.relay_board.set_calibration_mode(mode)
+        def read(quantity):
             band = (1e4, 1e5) if quantity == "resistance" else (1e5, 1e6)
             data = tm.average_cycles(self.bode_100.take_Z_phase_measurement(
                 start_frequency=band[0], stop_frequency=band[1], number_of_measurement_cycles=2,
                 number_of_measurement_points=11, source_power_dbm=self.bode_100.source_power))
             f, z = fc.complex_z(data)
-            value = float(numpy.median(z.real)) if quantity == "resistance" else \
+            return float(numpy.median(z.real)) if quantity == "resistance" else \
                 float(numpy.median(-1 / (2 * numpy.pi * f * z.imag)))
+
+        results = {}
+        for mode, (quantity, nominal, tol_2w, tol_k) in self.CHECK_STANDARDS.items():
+            self.relay_board.set_calibration_mode(mode)
+            value = read(quantity)
+            if quantity == "capacitance":
+                # The standards column (K9/K10, select contacts, CAL_E bus) is
+                # outside the OSL plane and adds ~1.7 pF on the built rev C
+                # boards: read it with no standard selected and take it off.
+                import RelayMapRevC
+                word = self.relay_board._calibration_word(rbc.CONFIGS[self.relay_board.current_config], mode)
+                self.relay_board._apply_word(word & ~(1 << RelayMapRevC.STANDARD_BITS["C10"]))
+                value -= read(quantity)
             tolerance = tol_k if self.kelvin else tol_2w
             ok = abs(value - nominal) <= tolerance * nominal
             results[mode] = {"value": value, "nominal": nominal, "tolerance": tolerance, "pass": ok}
@@ -519,7 +530,11 @@ class MagneticCharacterizer:
     FIXTURE_PAIRS = {("A", "B"): 1, ("C", "D"): 3}
 
     def _fixture_paths_file(self):
-        return self.calibrations_path / "fixture_paths.json"
+        # One file per board revision, so switching boards does not overwrite
+        # the other board's paths.
+        revision = getattr(self.relay_board, "revision", "revB")
+        suffix = "" if revision == "revB" else f"_{revision}"
+        return self.calibrations_path / f"fixture_paths{suffix}.json"
 
     def characterize_fixture_paths(self, allow_use_cache=True):
         """Measure (or load) the board-only series paths. No operator step."""
@@ -535,21 +550,30 @@ class MagneticCharacterizer:
             return None
 
         print("\n-- Fixture paths (board only, DUT isolated) --")
-        isolate = sum(1 << b for b in rbc.ISOLATE_BITS.values())
-        bit = rbc.MATRIX_BITS
+        # The bit maps differ per board: rev C has its own matrix/iso bits and
+        # direct link relays instead of the LINK rail.
+        if getattr(self.relay_board, "revision", "revB") == "revC":
+            import RelayMapRevC as relay_map
+            link_bits = lambda x, y: [relay_map.LINK_BITS[(x, y)]]
+        else:
+            relay_map = rbc
+            link_bits = lambda x, y: [relay_map.MATRIX_BITS[(x, "LINK")], relay_map.MATRIX_BITS[(y, "LINK")]]
+        isolate = sum(1 << b for b in relay_map.ISOLATE_BITS.values())
+        bit = relay_map.MATRIX_BITS
         stored = {"relay_board": identity,
                   "acquired": datetime.datetime.now().isoformat(timespec="seconds")}
         try:
             for (x, y), config_number in self.FIXTURE_PAIRS.items():
                 self._set_config(config_number)          # the pair's own OSL
                 states = {
-                    "short_standard": [(x, "HI"), (x, "LO"), (y, "LO")],
-                    "other_column": [(x, "HI"), (y, "HI"), (y, "LO")],
-                    "link_loop": [(x, "HI"), (x, "LINK"), (y, "LINK"), (y, "LO")],
+                    "short_standard": ([(x, "HI"), (x, "LO"), (y, "LO")], []),
+                    "other_column": ([(x, "HI"), (y, "HI"), (y, "LO")], []),
+                    "link_loop": ([(x, "HI"), (y, "LO")], link_bits(x, y)),
                 }
                 readings = {}
-                for name, pairs in states.items():
-                    self.relay_board._apply_word(isolate | sum(1 << bit[q] for q in pairs))
+                for name, (pairs, extra_bits) in states.items():
+                    self.relay_board._apply_word(isolate | sum(1 << bit[q] for q in pairs)
+                                                 | sum(1 << b for b in extra_bits))
                     data = self.bode_100.take_Z_phase_measurement(
                         start_frequency=1e5, stop_frequency=3e7, number_of_measurement_cycles=2,
                         number_of_measurement_points=201, source_power_dbm=self.DRIVE_HIGH_BAND_DBM)
