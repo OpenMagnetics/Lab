@@ -193,20 +193,35 @@ class Topology:
     is what made Lcum look ~15 pF short on every DUT.
     """
 
-    def __init__(self, config):
-        self.config = config
+    def __init__(self, config, board="revB", swap_cd=False):
+        """board: "revB" (LINK rail) or "revC" (direct link relays between
+        terminal buses, no LINK rail). swap_cd: the secondary is clamped
+        reversed; the physical relay state is mapped onto the dot convention
+        (dots on A and C), so the fitted capacitances come out in it."""
+        relabel = {"C": "D", "D": "C"} if swap_cd else {}
+        logical = lambda terminals: tuple(relabel.get(t, t) for t in terminals)
+        self.config = dict(config, HI=logical(config["HI"]), LO=logical(config["LO"]),
+                           LINK=logical(config["LINK"]))
         self.name = config["name"]
-        self.uses_link = bool(config["LINK"])
+        self.board = board
         # Fixed layout for every configuration so all of them batch into one
         # solve; an unused LINK node is simply left with nothing attached.
         self.nodes = ["HI", "LO", "A", "B", "C", "D", "LINK"]
         self.index = {n: i for i, n in enumerate(self.nodes)}
-        self.floating = rbc.floating_terminals(config)
-        self.first_hi = config["HI"][0] if config["HI"] else None
+        self.floating = rbc.floating_terminals(self.config)
+        self.first_hi = self.config["HI"][0] if self.config["HI"] else None
+        rails = ("HI", "LO", "LINK")
+        self.links = []          # rev C: (terminal, terminal) joined by a link relay
+        if board == "revC":
+            import RelayMapRevC
+            pairs = {bit: pair for pair, bit in RelayMapRevC.LINK_BITS.items()}
+            self.links = [logical(pairs[bit]) for bit in RelayMapRevC.link_relays(config["LINK"])]
+            rails = ("HI", "LO")
+        self.uses_link = board != "revC" and bool(config["LINK"])
         # (terminal, rail node, is_first_hi)
         self.arms = []
-        for rail in ("HI", "LO", "LINK"):
-            for terminal in config[rail]:
+        for rail in rails:
+            for terminal in self.config[rail]:
                 self.arms.append((terminal, rail, rail == "HI" and terminal == self.first_hi))
 
 
@@ -265,6 +280,11 @@ def static_admittance(topology, omega, p):
         if rail == "LINK":
             z = z + jw * p["L_link"]
         _stamp(Y, ix[terminal], ix[rail], 1.0 / z)
+
+    # Rev C: direct link relay between two terminal buses (contact + a few
+    # cm of bus; ~55 nH loop measured by characterize_fixture_paths).
+    for first, second in topology.links:
+        _stamp(Y, ix[first], ix[second], 1.0 / (p["R_arm"] + jw * p["L_link"]))
 
     # Every terminal couples weakly to the LO rail. This is all that configs
     # with an empty LO rail (17-19) can see: they do not measure capacitance
@@ -333,25 +353,28 @@ def config_impedance(topology, omega, p, magnetic):
 class Dataset:
     """Measured complex Z for a set of configurations on a common grid."""
 
-    def __init__(self, frequency, impedance, sigma, configs):
+    def __init__(self, frequency, impedance, sigma, configs, board="revB", swap_cd=False):
         self.frequency = frequency              # (F,)
         self.impedance = impedance              # dict number -> (F,) complex
         self.sigma = sigma                      # dict number -> (F,) relative
         self.configs = configs                  # list of config numbers
-        self.topologies = {n: Topology(rbc.CONFIGS[n]) for n in configs}
+        self.board, self.swap_cd = board, swap_cd
+        self.topologies = {n: Topology(rbc.CONFIGS[n], board, swap_cd) for n in configs}
 
     def subset(self, indexes):
         """The same configurations at a subset of frequency indexes."""
         pick = numpy.asarray(indexes)
         return Dataset(self.frequency[pick],
                        {n: v[pick] for n, v in self.impedance.items()},
-                       {n: v[pick] for n, v in self.sigma.items()}, self.configs)
+                       {n: v[pick] for n, v in self.sigma.items()}, self.configs,
+                       self.board, self.swap_cd)
 
     @classmethod
     def from_csv(cls, output_path, reference, kind="Zhd", configs=None, band=(2e5, 5e7),
                  points=140, cycle=None, relative_floor=5e-4, open_floor_pf=0.05,
-                 short_floor_ohm=2e-3, short_floor_nh=0.5):
-        """Load cached sweeps. cycle=None averages cycles; an int keeps one."""
+                 short_floor_ohm=2e-3, short_floor_nh=0.5, board="revB", swap_cd=False):
+        """Load cached sweeps. cycle=None averages cycles; an int keeps one.
+        board / swap_cd: see Topology."""
         configs = configs or sorted(rbc.CONFIGS)
         frames = {}
         for number in configs:
@@ -394,7 +417,7 @@ class Dataset:
             short_term = numpy.abs(short_floor_ohm + 1j * omega * short_floor_nh * NANO) / numpy.abs(mean)
             impedance[number] = mean
             sigma[number] = numpy.sqrt(spread ** 2 + relative_floor ** 2 + open_term ** 2 + short_term ** 2)
-        return cls(grid, impedance, sigma, sorted(frames))
+        return cls(grid, impedance, sigma, sorted(frames), board, swap_cd)
 
 
 # --------------------------------------------------------------------------
