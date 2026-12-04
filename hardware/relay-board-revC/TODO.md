@@ -84,6 +84,24 @@ Open:
         is on HI (all series-L x ground-stray terms raise C in a guarded measurement). Candidates:
         mutual coupling between the HI and LO loops, or ground-return current sharing the
         shunt's return. Not modelled; the empty-clamp c33-routes run tells board vs DUT.
+      Bench 2026-12-05 (magnetic out; data output/bench_*_empty.csv, calibrations/fixture_compensation.json):
+      - Empty clamps: C33 paths read 0.15-0.2 pF flat to 40 MHz (cfg 7), 0.2 -> 1.2 pF at 40 MHz
+        (cfg 16); on-board standards repeat the DUT-day readings (errors are stable).
+      - c33-routes empty, 5 -> 30 MHz: rails +0.01, links +0.16, rails_rev +0.41, links_rev
+        +1.69 pF (links offset 3.6 pF = B/D buses). The falls only appear with the magnetic in:
+        the droop is the part's leakage through unequal board paths.
+      - Clamp-plane compensation (fixture-compensation, now on USER OSL): 2-wire open 0.2-0.6 pF,
+        shorts 25-230 mohm / 25-230 nH, steady to 30 MHz; Kelvin shorts 15-140 mohm / 40-160 nH.
+        Kelvin OPEN needs force and sense joined in each clamp (wire stubs): empty Kelvin clamps
+        float the sense (3-200 kohm "opens", discarded). Kelvin open is noise below ~3 MHz.
+        Every short reads -3..-50 ohm at 50 MHz (calibration, problem 2). Standards now carry
+        validity bands (FixtureCompensation.VALID_BAND*: short and open <= 30 MHz, Kelvin open
+        >= 3 MHz), continued outside as R + jwL / G + jwC. Short bar = solder wire, 0 nH declared
+        (its own L is then subtracted from DUTs: slight over-correction).
+      - Applied to the magnetic's 2-wire C33 sweeps: ~0.2-0.3 pF of clamp stray comes off
+        (C33 ~15.3-15.4 pF, not 15.59) and the series-L rise of cfg 16 goes; both directions
+        then fall (cfg 7 / 16 at 20 MHz: 13.87 / 15.16 pF).
+- [ ] Known C0G across clamps A-C (`hf-standards --label c0g`): which reading is right above 30 MHz.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).

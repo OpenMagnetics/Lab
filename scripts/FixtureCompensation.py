@@ -32,6 +32,14 @@ FILE_NAME = "fixture_compensation.json"
 #: Sweep grid of the compensation measurements (log), shared by every path.
 BAND = (1e4, 5e7)    # USER OSL on this grid; Kelvin at -10 dBm is too noisy for it below 10 kHz
 POINTS = 201
+#: Where each standard is trustworthy (bench 2026-12-04, rev C). Above ~30 MHz
+#: the on-board OSL itself is wrong away from 100 ohm (10 pF and 1R check
+#: standards, and the clamp-plane short reads -3..-50 ohm at 50 MHz); the
+#: Kelvin open is noise below ~3 MHz at -10 dBm. Outside its band each
+#: standard is continued from the band edge as what it physically is: the
+#: short as R + jwL, the open as G + jwC.
+VALID_BAND = {"short": (1e4, 3e7), "open": (1e4, 3e7)}
+VALID_BAND_KELVIN = {"short": (1e4, 3e7), "open": (3e6, 3e7)}
 
 
 def complex_z(data):
@@ -48,11 +56,31 @@ def _interp(f_target, f, z):
     return numpy.interp(xt, x, z.real) + 1j * numpy.interp(xt, x, z.imag)
 
 
+def _standard(f, entry, state):
+    """Stored open/short impedance at f, continued physically outside its band."""
+    ff = numpy.asarray(entry["frequency"])
+    z = numpy.asarray(entry[f"{state}_re"]) + 1j * numpy.asarray(entry[f"{state}_im"])
+    low, high = entry.get(f"{state}_band", (ff.min(), ff.max()))
+    keep = (ff >= low) & (ff <= high)
+    ff, z = ff[keep], z[keep]
+    out = _interp(f, ff, z)
+    w, w_edge = 2 * numpy.pi * numpy.asarray(f, dtype=float), 2 * numpy.pi * ff[[0, -1]]
+    for side, mask in ((0, f < ff[0]), (1, f > ff[-1])):
+        if not numpy.any(mask):
+            continue
+        edge = z[0] if side == 0 else z[-1]
+        if state == "short":     # R + jwL
+            out[mask] = edge.real + 1j * w[mask] * edge.imag / w_edge[side]
+        else:                    # G + jwC
+            y = 1.0 / edge
+            out[mask] = 1.0 / (y.real + 1j * w[mask] * y.imag / w_edge[side])
+    return out
+
+
 def compensate(f, zm, entry):
     """Keysight open/short compensation of a measured Z at frequencies f."""
-    ff = numpy.asarray(entry["frequency"])
-    zo = _interp(f, ff, numpy.asarray(entry["open_re"]) + 1j * numpy.asarray(entry["open_im"]))
-    zs = _interp(f, ff, numpy.asarray(entry["short_re"]) + 1j * numpy.asarray(entry["short_im"]))
+    zo = _standard(f, entry, "open")
+    zs = _standard(f, entry, "short")
     zs = zs + 1j * 2 * numpy.pi * f * entry.get("short_bar_h", 0.0)
     yo = 1.0 / (zo - zs)
     return (zm - zs) / (1.0 - (zm - zs) * yo)
@@ -89,13 +117,14 @@ class Store:
     def entry(self, key):
         return self.data.get("paths", {}).get(key)
 
-    def put(self, key, state, f, z, short_bar_h=0.0):
+    def put(self, key, state, f, z, short_bar_h=0.0, kelvin=False):
         entry = self.data.setdefault("paths", {}).setdefault(key, {"frequency": list(map(float, f))})
         if not numpy.allclose(entry["frequency"], f):
             entry.clear()
             entry["frequency"] = list(map(float, f))
         entry[f"{state}_re"] = list(map(float, z.real))
         entry[f"{state}_im"] = list(map(float, z.imag))
+        entry[f"{state}_band"] = list((VALID_BAND_KELVIN if kelvin else VALID_BAND)[state])
         if state == "short":
             entry["short_bar_h"] = float(short_bar_h)
         entry[f"{state}_acquired"] = datetime.datetime.now().isoformat(timespec="seconds")
@@ -120,7 +149,14 @@ def _self_test():
     for z_dut in (1e-6 * 1j * w + 0.02, 1.0 + 0 * w, 1 / (1j * w * 10e-12)):
         recovered = compensate(f, fixture(z_dut), entry)
         assert numpy.allclose(recovered, z_dut, rtol=1e-9), "compensation does not invert the fixture"
-    print("FixtureCompensation self-test: 3 DUTs recovered exactly through a series+shunt fixture")
+    banded = dict(entry, open_band=(1e4, 1e6), short_band=(1e4, 1e6))
+    for z_dut in (1e-6 * 1j * w + 0.02, 1.0 + 0 * w, 1 / (1j * w * 10e-12)):
+        recovered = compensate(f, fixture(z_dut), banded)
+        # The open here is 2 pF BEHIND the 30 nH series path, so G + jwC is
+        # exact only to second order (w^2 LC): 5e-4 at the top of the band.
+        assert numpy.allclose(recovered, z_dut, rtol=1e-3), "band continuation is not physical"
+    print("FixtureCompensation self-test: 3 DUTs recovered exactly through a series+shunt fixture, "
+          "also with the standards continued outside their band")
 
 
 if __name__ == "__main__":

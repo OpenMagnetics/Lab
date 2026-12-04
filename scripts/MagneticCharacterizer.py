@@ -175,7 +175,7 @@ class MagneticCharacterizer:
                     source_power_dbm=self.DRIVE_HIGH_BAND_DBM,
                     user_calibration=self.relay_board.set_calibration_mode)
                 f, z = fc.complex_z(tm.average_cycles(data))
-                self.compensation.put(key, state, f, z, short_bar_h)
+                self.compensation.put(key, state, f, z, short_bar_h, kelvin=self.kelvin)
                 index = int(numpy.argmin(abs(f - 1e5)))
                 print(f"  {state:5s} {key:12s} |Z|(100 kHz) = {abs(z[index]):.4g} ohm")
         self.relay_board.reset()
