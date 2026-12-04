@@ -81,9 +81,9 @@ PARAMETERS = (
         ("R_col", 1.0, 0.03, 0.1),
         ("C_fH", PICO, 0.5, 2.0),       # isolated clamp to HI rail
         ("C_fG", PICO, 0.5, 2.0),       # isolated clamp to ground
-        ("C_LH", PICO, 1.0, 3.0),       # LINK rail to HI rail
-        ("C_LG", PICO, 10.0, 10.0),     # LINK rail + its columns to ground
-        ("C_LL", PICO, 1.0, 3.0),       # LINK rail to LO rail
+        ("C_LH", PICO, 1.0, 3.0),       # LINK rail to HI rail (rev C: per linked bus)
+        ("C_LG", PICO, 10.0, 10.0),     # LINK rail + its columns to ground (rev C: per linked bus)
+        ("C_LL", PICO, 1.0, 3.0),       # LINK rail to LO rail (rev C: per linked bus)
         ("C_tL", PICO, 0.05, 0.2),      # each DUT terminal to the LO rail (stray)
         # Magnetics, global part. The core (open-circuit impedance) stays
         # free at every frequency; the leakage and the turns ratio do not.
@@ -212,10 +212,12 @@ class Topology:
         self.first_hi = self.config["HI"][0] if self.config["HI"] else None
         rails = ("HI", "LO", "LINK")
         self.links = []          # rev C: (terminal, terminal) joined by a link relay
+        self.linked = ()         # rev C: terminals whose bus sits on no rail
         if board == "revC":
             import RelayMapRevC
             pairs = {bit: pair for pair, bit in RelayMapRevC.LINK_BITS.items()}
             self.links = [logical(pairs[bit]) for bit in RelayMapRevC.link_relays(config["LINK"])]
+            self.linked = self.config["LINK"]
             rails = ("HI", "LO")
         self.uses_link = board != "revC" and bool(config["LINK"])
         # (terminal, rail node, is_first_hi)
@@ -296,6 +298,16 @@ def static_admittance(topology, omega, p):
     for terminal in topology.floating:
         _stamp(Y, ix[terminal], ix["HI"], jw * p["C_fH"])
         _stamp(Y, ix[terminal], None, jw * p["C_fG"])
+
+    # Rev C has no LINK rail: a linked terminal's bus sits on no rail, and
+    # its open HI/LO matrix contacts and its copper couple it to both rails
+    # and to ground. The same three terms as rev B's LINK rail, per bus. (A
+    # bus on the HI rail needs none of this: its coupling to the LO rail is
+    # inside the OPEN standard.)
+    for terminal in topology.linked:
+        _stamp(Y, ix[terminal], ix["HI"], jw * p["C_LH"])
+        _stamp(Y, ix[terminal], ix["LO"], jw * p["C_LL"])
+        _stamp(Y, ix[terminal], None, jw * p["C_LG"])
 
     # LINK rail (with the columns hanging on it)
     if topology.uses_link:
@@ -440,10 +452,16 @@ def magnetic_from_physical(q, p, omega):
     """Two-port admittance matrix. q (F,1) complex: log Zo (primary open),
     free per frequency. Zsc and r = Z22/Z11 come from the global parameters.
     These coordinates keep each family of sweeps attached to its own
-    unknown -- Y11, Y12, Y22 agree to 0.1 % on a tightly coupled part."""
+    unknown -- Y11, Y12, Y22 agree to 0.1 % on a tightly coupled part.
+
+    q (F,3) is the fully free two-port (fit(..., magnetics="free")): log Zo,
+    log Zsc and log r, all per frequency."""
     Zo = numpy.exp(q[:, 0])
-    Zsc = leakage_impedance(p, omega)
-    r = p["eta2"] + 1j * p["eta2_i"]
+    if q.shape[1] == 3:
+        Zsc, r = numpy.exp(q[:, 1]), numpy.exp(q[:, 2])
+    else:
+        Zsc = leakage_impedance(p, omega)
+        r = p["eta2"] + 1j * p["eta2_i"]
     # Written so the square root stays near +1: sqrt(r*Zo*(Zo-Zsc)) crosses
     # the branch cut whenever a lossy Zo puts Zo^2 near the negative real
     # axis, silently flipping the mutual inductance at those frequencies.
@@ -452,22 +470,42 @@ def magnetic_from_physical(q, p, omega):
     return numpy.stack([1.0 / Zsc, -Z12 / det, 1.0 / (r * Zsc)], axis=1)
 
 
-def _initial_physical(dataset, p):
+def _initial_physical(dataset, p, free=False):
     """Seed log Zo by continuation in frequency.
 
     At the bottom of the band the capacitances are negligible and the open
     sweep IS the core. Above the first resonance it is not (it turns
     capacitive), so each frequency is seeded from the solved one below it,
     scaled as an inductor, and solved before moving on.
+
+    free: also seed log Zsc and log r (fully free two-port). Each frequency
+    then keeps the better of the continued seed and the raw sweeps, because
+    a leakage that resonates (a trimmed RM part, bench 2026-12-04) moves too
+    fast for continuation alone.
     """
     omega = 2 * numpy.pi * dataset.frequency
-    raw = numpy.log(dataset.impedance[1])[:, None]
+    z = dataset.impedance
+    raw = numpy.log(z[1])[:, None]
+    if free:
+        short = z.get(2, z.get(9, z[1] * 0.02))
+        ratio = z[3] / z[1] if 3 in z else numpy.full(len(omega), 1.0 + 0j)
+        raw = numpy.stack([numpy.log(z[1]), numpy.log(short), numpy.log(ratio)], axis=1)
     q = raw.copy()
     compiled = _Compiled(dataset, omega, p)
     q[0] = _solve_magnetic(None, omega[:1], p, raw[:1], 60, compiled.subset([0]))[0]
     for k in range(1, len(omega)):
-        seed = q[k - 1].copy() + numpy.log(omega[k] / omega[k - 1])
-        q[k] = _solve_magnetic(None, omega[k:k + 1], p, seed[None, :], 40, compiled.subset([k]))[0]
+        seed = q[k - 1].copy()
+        seed[:2] += numpy.log(omega[k] / omega[k - 1])   # Zo (and Zsc) scale as inductors
+        if not free:
+            seed = seed[:1]
+        one = compiled.subset([k])
+        q[k] = _solve_magnetic(None, omega[k:k + 1], p, seed[None, :], 40, one)[0]
+        if free:
+            other = _solve_magnetic(None, omega[k:k + 1], p, raw[k:k + 1], 40, one)[0]
+            cost = lambda qq: (_residual_matrix(None, omega[k:k + 1], p,
+                                                magnetic_from_physical(qq[None], p, omega[k:k + 1]), one) ** 2).sum()
+            if cost(other) < cost(q[k]):
+                q[k] = other
     return q
 
 
@@ -596,19 +634,33 @@ def _seed_leakage(dataset, short, x):
     return x
 
 
-def fit(dataset, x0=None, fixed=None, verbose=0):
+#: Fully free two-port: the leakage model is not used, and C11, C22, C12 (any
+#: capacitance across the winding ports) are absorbed by the two-port, so the
+#: branches only they involve are pinned. C33, C13, C23 stay identifiable.
+FREE_MAGNETICS_FIXED = {"C_AB": 0.0, "C_CD": 0.0, "C_AC": 0.0,
+                        "eta2": 1.0, "eta2_i": 0.0, "Lsc_hf": 1.0, "Lsc_d": 0.0, "fc_sc": 1.0,
+                        "beta_sc": 1.5, "Rsc_0": 0.0, "Rsc_s": 0.0, "Rsc_p": 0.0}
+
+
+def fit(dataset, x0=None, fixed=None, verbose=0, magnetics="parametric"):
     """Fit all global parameters. Returns a result dict.
 
     fixed: optional {name: value_in_display_units} held constant.
+    magnetics: "parametric" (smooth leakage model; the only way to separate
+    C11, C22, C12) or "free" (two-port free at every frequency). "free"
+    makes no assumption about the leakage, so it checks the board/fixture
+    model and gives C33, C13, C23 on parts whose leakage the parametric form
+    cannot follow; its C11, C22, C12 come back as NaN.
     """
     omega = 2 * numpy.pi * dataset.frequency
     x0 = initial_parameters(dataset) if x0 is None else numpy.array(x0, dtype=float)
-    fixed = fixed or {}
+    free_magnetics = magnetics == "free"
+    fixed = dict(FREE_MAGNETICS_FIXED, **(fixed or {})) if free_magnetics else (fixed or {})
     free = [i for i, name in enumerate(NAMES) if name not in fixed]
     for name, value in fixed.items():
         x0[INDEX[name]] = value
 
-    state = {"q": _initial_physical(dataset, _parameters_si(x0)), "z": None}
+    state = {"q": _initial_physical(dataset, _parameters_si(x0), free_magnetics), "z": None}
     prior_rows = [i for i in free if PARAMETERS[i][3] is not None]
 
     def expand(z):
@@ -706,6 +758,11 @@ def fit(dataset, x0=None, fixed=None, verbose=0):
     branch_cov = covariance[:6, :6]
     blache = _BLACHE_MATRIX @ branches_pf
     blache_cov = _BLACHE_MATRIX @ branch_cov @ _BLACHE_MATRIX.T
+    if free_magnetics:
+        for k, name in enumerate(BLACHE_ORDER):
+            if name in ("C11", "C22", "C12"):
+                blache[k] = numpy.nan
+                blache_cov[k, :] = blache_cov[:, k] = numpy.nan
 
     per_config = {}
     for number in dataset.configs:
@@ -728,6 +785,7 @@ def fit(dataset, x0=None, fixed=None, verbose=0):
         "success": bool(solution.success),
         "message": solution.message,
         "free": [NAMES[i] for i in free],
+        "magnetics": magnetics,
     }
 
 

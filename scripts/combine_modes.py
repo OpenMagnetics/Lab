@@ -8,7 +8,12 @@ Kelvin senses at the clamps (7 % at 31 MHz) but its front-end limits it to
 -10 dBm, which is too little for kohm-Mohm states below ~1 MHz. Each mode is
 used where it is good.
 
-    python combine_modes.py TWO_WIRE_REF KELVIN_REF OUT_REF [--split 1e6] [--swap-cd] [--fit]
+    python combine_modes.py TWO_WIRE_REF KELVIN_REF OUT_REF [--split 1e6] [--swap-cd]
+                            [--fit [parametric|free]] [--fit-top 2e7]
+
+--fit free leaves the magnetic two-port free at every frequency: it checks the
+board model and gives C33/C13/C23 on parts whose leakage the parametric model
+cannot follow (the trimmed RM part, bench 2026-12-04), but no C11/C22/C12.
 
 Writes OUT_REF_cfgNN_<name>_Zhd.csv (same format as a measured sweep, so every
 tool reads it), prints the step between the modes at the split for every
@@ -71,7 +76,9 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--split", type=float, default=1e6)
     parser.add_argument("--swap-cd", action="store_true", help="secondary clamped reversed")
-    parser.add_argument("--fit", action="store_true", help="also run the global nodal fit (minutes)")
+    parser.add_argument("--fit", nargs="?", const="parametric", choices=("parametric", "free"),
+                        help="also run the global nodal fit (minutes)")
+    parser.add_argument("--fit-top", type=float, default=5e7, help="upper band edge of the fit, Hz")
     arguments = parser.parse_args()
 
     print(f"Combining {arguments.two_wire} (2-wire, < {arguments.split/1e6:g} MHz) and "
@@ -91,14 +98,17 @@ def main():
               "swap_cd": arguments.swap_cd, "mode_step_at_split": steps, "differential": summary}
 
     if arguments.fit:
-        dataset = cf.Dataset.from_csv(str(OUTPUT), arguments.out, board="revC", swap_cd=arguments.swap_cd)
-        fit = cf.fit(dataset, fixed={"C_LH": 0.0, "C_LG": 0.0, "C_LL": 0.0})
-        print(f"\n  global fit chi2 {fit['chi2_reduced']:.1f}")
+        dataset = cf.Dataset.from_csv(str(OUTPUT), arguments.out, board="revC", swap_cd=arguments.swap_cd,
+                                      band=(2e5, arguments.fit_top))
+        fit = cf.fit(dataset, magnetics=arguments.fit)
+        print(f"\n  global fit ({arguments.fit} magnetics, <= {arguments.fit_top/1e6:g} MHz) "
+              f"chi2 {fit['chi2_reduced']:.1f}")
         print("  Blache: " + ", ".join(f"{k} {v:.2f}+-{fit['blache_sigma_pf'][k]:.2f}"
                                        for k, v in fit["blache_pf"].items()))
         print("  per-config rms %: " + ", ".join(f"{n}:{v['rms_relative']*100:.1f}"
                                                  for n, v in fit["per_config"].items()))
-        result["global_fit"] = {"chi2_reduced": fit["chi2_reduced"], "blache_pf": fit["blache_pf"],
+        result["global_fit"] = {"magnetics": arguments.fit, "band_top_hz": arguments.fit_top,
+                                "chi2_reduced": fit["chi2_reduced"], "blache_pf": fit["blache_pf"],
                                 "blache_sigma_pf": fit["blache_sigma_pf"], "parameters": fit["parameters"],
                                 "per_config_rms_percent": {n: v["rms_relative"] * 100
                                                            for n, v in fit["per_config"].items()}}

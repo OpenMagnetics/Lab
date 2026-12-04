@@ -35,9 +35,21 @@ Open:
       attenuator so Kelvin can use the full drive.
 - [ ] 2-wire 1R check drifted 1.12 -> 1.17-1.19 ohm within 2 h (two paths fail +/-15 %): contact
       resistance outside the OSL. Use Kelvin for resistances.
-- [ ] CapacitanceFit global fit: chi2 ~1.2e4 on this data (rev B RM: 22), also on the 2-wire +
-      Kelvin combination (open states ~50 % rms), so not the HF bend alone: the model does not
-      describe this modified part. C11/C22/C12 not available; report C33/C13/C23 only.
+- [x] CapacitanceFit global fit chi2 ~1.2e4 (rev B RM: 22) -- two causes (2026-12-04):
+      1. Board model: rev C linked buses sit on no rail and had no strays (C_LH/C_LG/C_LL were
+         fixed to 0 with the LINK rail gone). Now stamped per linked bus: C_LH 1.5, C_LL 2.2,
+         C_LG 23 pF fitted.
+      2. The DUT: the trimmed part's short-circuit impedance carries ~3.7 uH of extra leakage
+         that rises, then collapses to 0.4 uH with a ~92 ohm loss peak at 5-9 MHz (intact RM:
+         0.7 uH, flat). Likely half-turn flux through one outer leg (ferrite). No smooth leakage
+         form fits it (Debye/Cole-Cole/Lorentz/parallel RLC/core-proportional: 5-25 % rms), so
+         C11/C22/C12 cannot be separated on this part.
+      `fit(..., magnetics="free")` (two-port free per frequency; `combine_modes.py --fit free`)
+      tests the board model on any part: chi2 16.2 to 20 MHz on REVC_DUT_COMB_20261204
+      (2-wire alone 14.4), C33 15.44, C13 -8.09, C23 7.80 pF, agreeing with the differential.
+- [ ] Above 20 MHz the free fit still breaks (chi2 200-1600 per config, every config): same band
+      as the C33 droop. Fixture series terms also hit their bounds (L_link ~210-240 nH against
+      ~55 nH measured, L_arm_A 200 nH). Something HF is not in the board model yet.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).
