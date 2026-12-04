@@ -134,7 +134,7 @@ class MagneticCharacterizer:
             return data
         return fc.apply(data, entry)
 
-    def characterize_fixture_compensation(self, short_bar_h=0.0, states=("open", "short")):
+    def characterize_fixture_compensation(self, short_bar_h=0.0, states=("open", "short"), prompt=True):
         """One-time clamp-plane OPEN / SHORT, per signal path (operator steps).
 
         OPEN: nothing in the clamps. SHORT: a shorting bar (or a dummy header
@@ -153,13 +153,20 @@ class MagneticCharacterizer:
         prompts = {"open": "Remove the DUT: NOTHING in the clamps.",
                    "short": "Fit the shorting bar across all four clamps (A, B, C, D; force and sense)."}
         for state in states:
-            input(f"\n{prompts[state]}  Press Enter to measure {len(paths)} paths...")
+            if prompt:
+                input(f"\n{prompts[state]}  Press Enter to measure {len(paths)} paths...")
+            else:
+                print(f"\n{state.upper()}: {prompts[state]} (operator confirmed)")
             for key, number in paths.items():
                 self._set_config(number)
+                # Same correction as the capacitance sweeps: a USER OSL on this
+                # grid (the FULL one mis-corrects above ~20 MHz on rev C), so
+                # the stored residual is what the sweeps' own OSL leaves.
                 data = self.bode_100.take_Z_phase_measurement(
                     start_frequency=fc.BAND[0], stop_frequency=fc.BAND[1],
                     number_of_measurement_cycles=2, number_of_measurement_points=fc.POINTS,
-                    source_power_dbm=self.DRIVE_HIGH_BAND_DBM)
+                    source_power_dbm=self.DRIVE_HIGH_BAND_DBM,
+                    user_calibration=self.relay_board.set_calibration_mode)
                 f, z = fc.complex_z(tm.average_cycles(data))
                 self.compensation.put(key, state, f, z, short_bar_h)
                 index = int(numpy.argmin(abs(f - 1e5)))

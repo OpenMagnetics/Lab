@@ -72,6 +72,18 @@ Open:
          `bench.py fixture-compensation`) or a known part in the clamps to say which reading
          is right; until then trust 2-wire <= 30 MHz, Kelvin <= 10 MHz (the combination's
          Kelvin-above-5-MHz choice is wrong above ~10 MHz).
+      Offline follow-up 2026-12-04:
+      - Re-split (REVC_DUT_COMB10_20261204: 2-wire < 10 MHz, Kelvin above, free fit <= 30 MHz):
+        chi2 20.9, C33 15.47, C13 -8.04, C23 8.48 pF; differential C23 8.30 +- 0.30 (was 7.80 with
+        the 5 MHz split) -> C23 carries ~0.5 pF of mode/split dependence. Fewer fixture terms at
+        their bounds (5 vs 11), but L_link still ~200 nH against ~55 nH measured.
+      - Link routes added to the free fit (2-wire, 1-30 MHz): the model predicts the forward and
+        reverse routes identically (both rise to ~26 pF at 30 MHz); measured forward FALLS
+        (19.1 -> 17.7) and reverse rises (19.0 -> 24.6). Fitting them only reaches 22.6/22.7.
+        The lumped board model has no term that is antisymmetric under swapping which winding
+        is on HI (all series-L x ground-stray terms raise C in a guarded measurement). Candidates:
+        mutual coupling between the HI and LO loops, or ground-return current sharing the
+        shunt's return. Not modelled; the empty-clamp c33-routes run tells board vs DUT.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).

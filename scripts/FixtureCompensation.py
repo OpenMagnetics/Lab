@@ -30,7 +30,7 @@ import numpy
 
 FILE_NAME = "fixture_compensation.json"
 #: Sweep grid of the compensation measurements (log), shared by every path.
-BAND = (1e3, 5e7)
+BAND = (1e4, 5e7)    # USER OSL on this grid; Kelvin at -10 dBm is too noisy for it below 10 kHz
 POINTS = 201
 
 

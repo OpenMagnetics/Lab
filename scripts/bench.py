@@ -9,13 +9,13 @@ model and report of the rev B bring-up is reproducible from here.
     python bench.py spice REF              .lib (small-signal + broadband) and model-vs-data CSV
     python bench.py board-info             relay board identity, serial, temperature, coil supply, wear
     python bench.py fixture-paths          board-only series paths (cached per board identity)
-    python bench.py fixture-compensation [--short-bar-nh N] [--kelvin]
+    python bench.py fixture-compensation [--short-bar-nh N] [--kelvin] [--state open|short]
                                            one-time clamp-plane OPEN/SHORT per path (operator steps)
     python bench.py column-map             every column / LINK loop relative to column A
     python bench.py drive                  amplitude permeability + LOAD vs drive level
     python bench.py accuracy               RBW vs noise/time study, calibration vs drive
     python bench.py link-cal               Lcum with and without LINK in the OSL
-    python bench.py hf-standards           C33 paths vs 10 pF/100R/1R standards on one USER OSL, 1-50 MHz
+    python bench.py hf-standards [--label X] C33 paths vs 10 pF/100R/1R standards on one USER OSL, 1-50 MHz
     python bench.py c33-routes             C33 with the windings shorted via the rails vs the link relays
     python bench.py consistency REF        model-independent checks on cached data
     python bench.py manual-check PREFIX ETA   ground-free check on an old manual-jumper dataset
@@ -194,7 +194,9 @@ def cmd_fixture_compensation(arguments):
     with scpi_server(arguments.bode_ip):
         c = mc.MagneticCharacterizer(reference="FIXTURE", relay_board_port=arguments.port,
                                      bode_ip=arguments.bode_ip, kelvin=arguments.kelvin)
-        c.characterize_fixture_compensation(short_bar_h=arguments.short_bar_nh * 1e-9)
+        states = (arguments.state,) if arguments.state else ("open", "short")
+        c.characterize_fixture_compensation(short_bar_h=arguments.short_bar_nh * 1e-9, states=states,
+                                            prompt=not arguments.state)
 
 
 def cmd_accuracy(arguments):
@@ -283,11 +285,14 @@ def main():
     p = sub.add_parser("fixture-compensation")
     p.add_argument("--short-bar-nh", type=float, default=0.0)
     p.add_argument("--kelvin", action="store_true")
+    p.add_argument("--state", choices=("open", "short"), help="measure this state only, no prompt")
     p.set_defaults(func=cmd_fixture_compensation)
     sub.add_parser("column-map").set_defaults(func=lambda a: _instrument("column_map", a, "column_map"))
     sub.add_parser("drive").set_defaults(func=lambda a: _instrument("drive_sweep", a, "drive"))
     sub.add_parser("link-cal").set_defaults(func=lambda a: _instrument("link_calibration_test", a, "link_cal"))
-    sub.add_parser("hf-standards").set_defaults(func=lambda a: _instrument("hf_standards", a, "hf_standards"))
+    p = sub.add_parser("hf-standards")
+    p.add_argument("--label", default="", help="what is in the clamps (output name suffix)")
+    p.set_defaults(func=lambda a: _instrument("hf_standards", a, "hf_standards" + (f"_{a.label}" if a.label else "")))
     sub.add_parser("c33-routes").set_defaults(func=lambda a: _instrument("c33_routes", a, "c33_routes"))
     sub.add_parser("accuracy").set_defaults(func=cmd_accuracy)
     p = sub.add_parser("consistency")
