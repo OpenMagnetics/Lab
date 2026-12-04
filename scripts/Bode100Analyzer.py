@@ -188,7 +188,7 @@ class MagneticMeasurer:
                                                    number_of_measurement_points=11)
                 measured = float(data["resistance"].iloc[0])
                 error = abs(measured - calibration_load) / calibration_load
-                if error < 1e-3:
+                if error < self.LOAD_VERIFY_TOLERANCE:
                     print(f"  load standard verified: {measured:.4f} ohm ({error*100:.4f}% error)")
                     return
                 raise RuntimeError(
@@ -247,6 +247,9 @@ class MagneticMeasurer:
         return (numpy.array(frequencies),
                 numpy.array(raw[:number_of_measurement_points]),
                 numpy.array(raw[number_of_measurement_points:]))
+
+    #: FULL OSL acceptance: LOAD re-read at 100 Hz-1 kHz (2-wire +13 dBm: ~0.01 %).
+    LOAD_VERIFY_TOLERANCE = 1e-3
 
     #: USER OSL acceptance: the LOAD standard, re-actuated and re-read on the
     #: grid it was just calibrated on, must come back within this everywhere.
@@ -308,7 +311,18 @@ class MagneticMeasurer:
                               source_power_dbm)
         self.visa_session.write(calc_format)
         if user_calibration is not None:
-            self.user_calibration_checks.append(self._user_osl(user_calibration))
+            # A LOAD re-read outside tolerance is retried (fresh OSL) before
+            # giving up: one noisy re-read should not abort a long run.
+            for attempt in range(1, 4):
+                try:
+                    check = self._user_osl(user_calibration)
+                    check["attempts"] = attempt
+                    self.user_calibration_checks.append(check)
+                    break
+                except RuntimeError as error:
+                    if attempt == 3:
+                        raise
+                    print(f"    {error}; repeating the USER OSL ({attempt}/3)")
 
         frames = []
         for measurement_index in range(number_of_measurement_cycles):

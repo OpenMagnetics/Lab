@@ -35,8 +35,15 @@ Open:
       attenuator so Kelvin can use the full drive.
 - [ ] 2-wire 1R check drifted 1.12 -> 1.17-1.19 ohm within 2 h (two paths fail +/-15 %): contact
       resistance outside the OSL. Use Kelvin for resistances.
-- [ ] CapacitanceFit global fit: chi2 ~1e4 on this data (rev B RM: 22) -- blocked by the config 7
-      behaviour above.
+- [ ] CapacitanceFit global fit: chi2 ~1.2e4 on this data (rev B RM: 22), also on the 2-wire +
+      Kelvin combination (open states ~50 % rms), so not the HF bend alone: the model does not
+      describe this modified part. C11/C22/C12 not available; report C33/C13/C23 only.
+- [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
+      (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
+      every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).
+      C33 15.59 pF (reverse 15.63), C13 -8.36 +- 0.16, C23 7.80 +- 0.45 pF, AC-BD -0.47 pF.
+      Kelvin noise at -10 dBm: USER-OSL LOAD re-reads 0.4-0.6 % (2-wire < 0.1 %); tolerances
+      are mode-dependent (USER 1 %, FULL load check 0.5 %).
 
 ## STATUS 2026-10-13 (3) -- routed on two layers, DRC clean, no via in a pad, fab + JLC files generated
 

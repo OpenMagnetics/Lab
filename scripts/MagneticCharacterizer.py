@@ -426,9 +426,12 @@ class MagneticCharacterizer:
             self._two_wire_source_power = getattr(self, "_two_wire_source_power", self.bode_100.source_power)
             self.bode_100.source_power = min(self._two_wire_source_power, self.KELVIN_MAX_DRIVE_DBM)
             self.bode_100.max_source_power_dbm = self.KELVIN_MAX_DRIVE_DBM
-            # USER-OSL LOAD re-read: Kelvin at -10 dBm scatters ~0.3 % at 0.1-1 MHz.
-            self.bode_100.USER_CAL_LOAD_TOLERANCE = 5e-3
+            # USER-OSL LOAD re-read: Kelvin at -10 dBm scatters 0.3-0.6 % (2-wire
+            # at +13 dBm: < 0.1 %); 1 % is ~0.1 pF on 10 pF.
+            self.bode_100.USER_CAL_LOAD_TOLERANCE = 1e-2
+            self.bode_100.LOAD_VERIFY_TOLERANCE = 5e-3     # read 0.14 % at -10 dBm
         else:
+            self.bode_100.LOAD_VERIFY_TOLERANCE = type(self.bode_100).LOAD_VERIFY_TOLERANCE
             self.bode_100.max_source_power_dbm = None
             self.bode_100.USER_CAL_LOAD_TOLERANCE = type(self.bode_100).USER_CAL_LOAD_TOLERANCE
             if hasattr(self, "_two_wire_source_power"):

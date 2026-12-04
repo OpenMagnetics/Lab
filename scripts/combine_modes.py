@@ -40,6 +40,12 @@ def combine(two_wire, kelvin, out, split):
         a, b = pandas.read_csv(low), pandas.read_csv(high)
         cycles = min(a.measurement_index.nunique(), b.measurement_index.nunique())
         a, b = a[a.measurement_index < cycles], b[b.measurement_index < cycles]
+        if not config["HI"] or not config["LO"]:
+            # Ground states (17-19): an empty rail leaves that sense rail
+            # floating in Kelvin mode, so they come from 2-wire throughout.
+            a.to_csv(OUTPUT / f"{out}_cfg{number:02d}_{name}_Zhd.csv", index=False)
+            print(f"  cfg{number:02d} {name:20s} empty rail: 2-wire over the whole band")
+            continue
         merged = pandas.concat([a[a.frequency < split], b[b.frequency >= split]], ignore_index=True)
         merged.sort_values(["measurement_index", "frequency"]).to_csv(
             OUTPUT / f"{out}_cfg{number:02d}_{name}_Zhd.csv", index=False)
