@@ -152,6 +152,13 @@ class MagneticCharacterizer:
                 paths.setdefault(self._compensation_key(number), number)
         prompts = {"open": "Remove the DUT: NOTHING in the clamps.",
                    "short": "Fit the shorting bar across all four clamps (A, B, C, D; force and sense)."}
+        if self.kelvin:
+            # Empty Kelvin clamps leave each sense contact floating (bench
+            # 2026-12-04: "opens" of 3-200 kohm at 100 kHz, tens of pF at
+            # 30 MHz). An open DUT's sense sits on its force contact, so the
+            # Kelvin open needs force and sense joined at every clamp.
+            prompts["open"] = ("Kelvin OPEN: a short bare wire stub in EACH clamp, touching its force "
+                               "and sense contacts; nothing between clamps.")
         for state in states:
             if prompt:
                 input(f"\n{prompts[state]}  Press Enter to measure {len(paths)} paths...")
