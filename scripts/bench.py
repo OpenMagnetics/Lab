@@ -15,6 +15,8 @@ model and report of the rev B bring-up is reproducible from here.
     python bench.py drive                  amplitude permeability + LOAD vs drive level
     python bench.py accuracy               RBW vs noise/time study, calibration vs drive
     python bench.py link-cal               Lcum with and without LINK in the OSL
+    python bench.py hf-standards           C33 paths vs 10 pF/100R/1R standards on one USER OSL, 1-50 MHz
+    python bench.py c33-routes             C33 with the windings shorted via the rails vs the link relays
     python bench.py consistency REF        model-independent checks on cached data
     python bench.py manual-check PREFIX ETA   ground-free check on an old manual-jumper dataset
     python bench.py firmware [--board revC] [--flash]  build; --flash: SYST:DFU + dfu-util
@@ -285,6 +287,8 @@ def main():
     sub.add_parser("column-map").set_defaults(func=lambda a: _instrument("column_map", a, "column_map"))
     sub.add_parser("drive").set_defaults(func=lambda a: _instrument("drive_sweep", a, "drive"))
     sub.add_parser("link-cal").set_defaults(func=lambda a: _instrument("link_calibration_test", a, "link_cal"))
+    sub.add_parser("hf-standards").set_defaults(func=lambda a: _instrument("hf_standards", a, "hf_standards"))
+    sub.add_parser("c33-routes").set_defaults(func=lambda a: _instrument("c33_routes", a, "c33_routes"))
     sub.add_parser("accuracy").set_defaults(func=cmd_accuracy)
     p = sub.add_parser("consistency")
     p.add_argument("reference")

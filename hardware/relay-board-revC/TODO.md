@@ -49,7 +49,29 @@ Open:
       (2-wire alone 14.4), C33 15.44, C13 -8.09, C23 7.80 pF, agreeing with the differential.
 - [ ] Above 20 MHz the free fit still breaks (chi2 200-1600 per config, every config): same band
       as the C33 droop. Fixture series terms also hit their bounds (L_link ~210-240 nH against
-      ~55 nH measured, L_arm_A 200 nH). Something HF is not in the board model yet.
+      ~55 nH measured, L_arm_A 200 nH). Bench 2026-12-04 (DUT clamped throughout) split it in two:
+      1. Board loops x DUT leakage (2-wire, from ~5 MHz): `bench.py c33-routes` measures C33 with
+         each winding shorted through the rails (configs 7/16) or through the A-B / C-D link
+         relays. 5 -> 30 MHz change: rails -2.9 / +0.5 pF (fwd / rev), links -1.2 / +5.6 pF --
+         same electrostatics, so it is the unequal board paths to the two ends of each winding
+         driving current around it through the part's resonant 4 uH leakage (intact RM on rev B:
+         +0.6 pF, smooth). On-board standards are flat here (10 pF 9.85 pF to 30 MHz), so it is
+         not the calibration. Clamp-plane compensation cannot remove it (circulating current
+         between two arms of one rail). Options: equal-length arms per winding pair (A/B, C/D)
+         in the next layout; or model it (free fit has per-terminal arms: add the link routes
+         as extra configurations to pin them).
+      2. Calibration plane (2-wire > ~30 MHz, Kelvin > ~10 MHz): `bench.py hf-standards` reads
+         the 10 pF / 1R / 100R standards on the same USER OSL as the DUT. LOAD re-reads 100.00
+         (by construction) but 10 pF droops (2-wire 9.2/8.8 pF at 40 MHz, 6.7/4.3 at 50;
+         Kelvin 9.2/9.0 at 20 MHz, 6.3/5.2 at 40) and 1R goes non-physical (2-wire -25-25j ohm
+         at 50 MHz; Kelvin R 1.0 -> 9.6 ohm). The empty standards column climbs 1.6 -> ~5 pF
+         with ~1-2 mS at 45-50 MHz. Kelvin at -20 dBm = -10 dBm: linear, not front-end
+         compression or slew. One complex scale error (bad LOAD only) does not explain the 1R,
+         so OPEN/SHORT (terminal bus) and LOAD (standards column) are not one plane above
+         ~30 MHz. Needs the clamp-plane fixture compensation (empty clamps + shorting bar,
+         `bench.py fixture-compensation`) or a known part in the clamps to say which reading
+         is right; until then trust 2-wire <= 30 MHz, Kelvin <= 10 MHz (the combination's
+         Kelvin-above-5-MHz choice is wrong above ~10 MHz).
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).

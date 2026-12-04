@@ -171,3 +171,117 @@ def manual_jumper_check(path_prefix, eta):
     worst = max(abs(m[k] - predict(s.x)[k]) for k in m)
     print(f"  C33 direct {c33:.2f} pF, fit C33 {s.x[0]:.2f}, u {s.x[1]:.2f}; worst residual {worst:.2f} pF")
     return {"C33_direct_pf": c33, "C33_fit_pf": float(s.x[0]), "u_pf": float(s.x[1]), "worst_residual_pf": worst}
+
+
+def hf_standards(characterizer, configs=(7, 16), kelvin_modes=(False, True), band=(1e6, 5e7), points=201,
+                 kelvin_dbm=None):
+    """Rev C: are the C33 states' high-frequency errors in the calibration or beyond it?
+
+    In each calibrated path one USER OSL is taken on a 1-50 MHz grid, and on
+    that same correction the DUT, the 10 pF check standard (minus the
+    standards column with nothing selected), the 100R LOAD and the 1R check
+    are swept. A flat 10 pF puts the C33 droop beyond the standards column
+    (buses, iso contacts, clamps, DUT); a drooping one puts it in the
+    calibration. The DUT stays clamped (isolated during the standards).
+    """
+    import RelayMapRevC
+    board, bode = characterizer.relay_board, characterizer.bode_100
+    rows = []
+
+    def sweep(**extra):
+        data = tm.average_cycles(bode.take_Z_phase_measurement(
+            start_frequency=band[0], stop_frequency=band[1], number_of_measurement_cycles=2,
+            number_of_measurement_points=points, source_power_dbm=bode.source_power, **extra))
+        f = data.frequency.to_numpy()
+        return f, data.magnitude.to_numpy() * numpy.exp(1j * numpy.radians(data.phase.to_numpy()))
+
+    try:
+        for kelvin in kelvin_modes:
+            characterizer.set_kelvin(kelvin)
+            if not kelvin:
+                bode.source_power = 13
+            elif kelvin_dbm is not None:
+                bode.source_power = kelvin_dbm
+                if kelvin_dbm < characterizer.KELVIN_MAX_DRIVE_DBM:
+                    bode.USER_CAL_LOAD_TOLERANCE = 3e-2   # noise doubles per -6 dB
+            mode = f"kelvin{bode.source_power:+.0f}dBm" if kelvin else "2wire"
+            for number in configs:
+                characterizer._set_config(number)
+                f, z = sweep(user_calibration=board.set_calibration_mode)
+                states = {"DUT": z}
+                for state in ("CHECK_C10", "COLUMN", "LOAD", "CHECK_R1"):
+                    if state == "COLUMN":
+                        word = board._calibration_word(rbc.CONFIGS[number], "CHECK_C10")
+                        word &= ~(1 << RelayMapRevC.STANDARD_BITS["C10"])
+                        if kelvin:
+                            word &= ~(1 << RelayMapRevC.KELVIN_TIE_BIT)
+                        board._apply_word(word)
+                    else:
+                        board.set_calibration_mode(state)
+                    states[state] = sweep()[1]
+                board.set_calibration_mode("MEAS")
+                user_active = bode.visa_session.query(":SENS:CORR:USER:ACT?").strip()
+                for state, values in states.items():
+                    rows += [{"mode": mode, "config": number, "state": state, "frequency": fk,
+                              "real": zk.real, "imag": zk.imag, "user_cal_active": user_active}
+                             for fk, zk in zip(f, values)]
+                w = 2 * numpy.pi * f
+                c_dut = (1 / states["DUT"]).imag / w * 1e12
+                c_std = ((1 / states["CHECK_C10"]) - (1 / states["COLUMN"])).imag / w * 1e12
+                print(f"  {mode} cfg{number:02d} (USER cal active: {user_active})")
+                for target in (1e6, 5e6, 10e6, 20e6, 30e6, 40e6, 50e6):
+                    k = int(numpy.argmin(numpy.abs(f - target)))
+                    print(f"    {f[k]/1e6:5.1f} MHz  DUT {c_dut[k]:6.2f} pF  10pF std {c_std[k]:6.2f} pF  "
+                          f"LOAD {states['LOAD'][k].real:7.2f}{states['LOAD'][k].imag:+6.2f}j  "
+                          f"1R {states['CHECK_R1'][k].real:6.3f}{states['CHECK_R1'][k].imag:+6.3f}j ohm")
+    finally:
+        characterizer.set_kelvin(False)
+        board.reset()
+    return pandas.DataFrame(rows)
+
+
+def c33_routes(characterizer, band=(1e6, 5e7), points=201):
+    """Rev C: C33 measured with each winding shorted through two different board loops.
+
+    Rails: config 7 / 16 (both ends of each winding on its rail).
+    Links: one end on the rail and the other tied to it by the direct link
+    relay (A-B, C-D), calibrated on the plain A-C / C-A path. The DUT's
+    electrostatics are identical; only the loop that shorts each winding on
+    itself changes. A difference at 10-30 MHz puts the C33 droop in the board
+    loops (with the DUT's leakage), not in the calibration. DUT stays clamped.
+    """
+    import RelayMapRevC
+    board, bode = characterizer.relay_board, characterizer.bode_100
+    rbc.CONFIGS.setdefault(20, rbc._config(20, "C33_links", "A", "C", (), "C33 with A-B / C-D on link relays"))
+    rbc.CONFIGS.setdefault(21, rbc._config(21, "C33_rev_links", "C", "A", (), "C33_rev with link relays"))
+    links = (1 << RelayMapRevC.LINK_BITS[("A", "B")]) | (1 << RelayMapRevC.LINK_BITS[("C", "D")])
+    bode.source_power = 13
+    rows, curves = [], {}
+    try:
+        for label, number, extra in (("rails", 7, 0), ("links", 20, links),
+                                     ("rails_rev", 16, 0), ("links_rev", 21, links)):
+            characterizer._set_config(number)
+            if extra:
+                # B and D are floating in the plain path: drop their isolation
+                # and close the links so they ride on A and C.
+                word = board._measurement_word(rbc.CONFIGS[number])
+                for terminal in "BD":
+                    word &= ~(1 << RelayMapRevC.ISOLATE_BITS[terminal])
+                board._apply_word(word | extra)
+                restore = lambda mode, w=word | extra: board._apply_word(w) if mode == "MEAS" else board.set_calibration_mode(mode)
+            else:
+                restore = board.set_calibration_mode
+            data = tm.average_cycles(bode.take_Z_phase_measurement(
+                start_frequency=band[0], stop_frequency=band[1], number_of_measurement_cycles=2,
+                number_of_measurement_points=points, source_power_dbm=13, user_calibration=restore))
+            f = data.frequency.to_numpy()
+            z = data.magnitude.to_numpy() * numpy.exp(1j * numpy.radians(data.phase.to_numpy()))
+            curves[label] = (1 / z).imag / (2 * numpy.pi * f) * 1e12
+            rows += [{"route": label, "frequency": fk, "real": zk.real, "imag": zk.imag} for fk, zk in zip(f, z)]
+    finally:
+        board.reset()
+    print("  C33 (pF)      " + "  ".join(f"{label:>9s}" for label in curves))
+    for target in (1e6, 5e6, 10e6, 15e6, 20e6, 25e6, 30e6, 40e6, 50e6):
+        k = int(numpy.argmin(numpy.abs(f - target)))
+        print(f"  {f[k]/1e6:5.1f} MHz    " + "  ".join(f"{c[k]:9.2f}" for c in curves.values()))
+    return pandas.DataFrame(rows)
