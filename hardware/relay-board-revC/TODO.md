@@ -109,6 +109,27 @@ Open:
   short is not at the DUT's plane -- compensate a two-terminal part with a short at the same two clamps. Above
   30 MHz R goes negative (-3..-75 ohm) in every path: the OSL-plane problem again, independent of the DUT.
   Still open: a small (4.7-100 pF) capacitor for the C question.
+- [x] Offline 2026-12-07: can the on-board check standards correct > 30 MHz? No.
+  - The column readings (COLUMN, 10 pF, 1R) are systematic: equal to ~0.1 pF across 5 runs over 3 days, any
+    clamp content, -10/-20 dBm.
+  - But no correction referenced to them is physical: a constant lumped model of the standards paths runs to its
+    bounds (negative L/C), and per frequency the OPEN/SHORT the OSL "used", referred to the column, come out
+    inductive / 20-40 ohm resistive at 50 MHz; Kelvin does not fit at all (13-16 % residual).
+  - Raw OSL data (the FullRange OPEN/SHORT/LOAD inside every .mcalx): in 2-wire all 16 paths share an in-band
+    resonance near 50 MHz (raw open ~ 1/(1-(f/49.5 MHz)^2), raw LOAD phase swings to -30 deg at 47-50 MHz);
+    the separation |short-open|/|load-open| collapses 38 -> 1.0-1.4. LOAD is the only standard taken with the
+    standards column connected, so near the resonance it sees a different error network from OPEN/SHORT/DUT --
+    no impedance offset describes that. Fix candidates: move/damp the ~50 MHz resonance (hardware), or take the
+    LOAD in the DUT's own path (clamp-plane open/short/LOAD compensation, Keysight handbook 4.3).
+  - Kelvin: raw LOAD phase lags 22 deg at 10 MHz and 116 deg at 50 MHz vs 9 / 43 deg in simulate_frontend.py;
+    and each standard is sensed in a different topology (OPEN tie closed, SHORT on a bus, LOAD at the column
+    pads, DUT at the clamps).
+  - Kelvin SHORT is not an exact zero on HI=C paths: 0.13 ohm / 21 nH vs 5 mohm / 0.75 nH on HI=A paths
+    (raw short/load 750 vs 20000 at 1 MHz, all HI=C -K paths). Matches the 1R check (+14 nH cfg7, -7 nH cfg16).
+    Clamp-plane compensation removes it from measurements; check bus C's sense route.
+- [ ] Clamp-plane LOAD: a 100 ohm resistor (SMD on short wires or leaded) across A-C, value from the board's own
+  1 MHz reading; add open/short/load compensation to FixtureCompensation.py. Decides whether the 2-wire range can
+  reach 50 MHz without hardware changes. The small capacitor then checks it independently.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).
