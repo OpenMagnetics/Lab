@@ -102,6 +102,13 @@ Open:
         (C33 ~15.3-15.4 pF, not 15.59) and the series-L rise of cfg 16 goes; both directions
         then fall (cfg 7 / 16 at 20 MHz: 13.87 / 15.16 pF).
 - [ ] Known C0G across clamps A-C (`hf-standards --label c0g`): which reading is right above 30 MHz.
+  2026-12-07: no small C on hand; a 10 uF 50 V electrolytic across A-C instead (`bench_hf_standards_cap.csv`,
+  `_c0g.csv` is the solder short left in: compensates to 0 +- 10 mohm / 0.3 nH, i.e. compensation reproducible).
+  Compensated ESR 2.24-2.29 ohm at 1 MHz, 1.9-2.1 ohm at 10 MHz in all four paths (2-wire/Kelvin x fwd/rev);
+  series L disagrees by up to 30 nH between paths: the short spanned all 8 contacts, the part only A-C, so the
+  short is not at the DUT's plane -- compensate a two-terminal part with a short at the same two clamps. Above
+  30 MHz R goes negative (-3..-75 ohm) in every path: the OSL-plane problem again, independent of the DUT.
+  Still open: a small (4.7-100 pF) capacitor for the C question.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).
