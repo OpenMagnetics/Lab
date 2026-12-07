@@ -127,9 +127,16 @@ Open:
   - Kelvin SHORT is not an exact zero on HI=C paths: 0.13 ohm / 21 nH vs 5 mohm / 0.75 nH on HI=A paths
     (raw short/load 750 vs 20000 at 1 MHz, all HI=C -K paths). Matches the 1R check (+14 nH cfg7, -7 nH cfg16).
     Clamp-plane compensation removes it from measurements; check bus C's sense route.
-- [ ] Clamp-plane LOAD: a 100 ohm resistor (SMD on short wires or leaded) across A-C, value from the board's own
-  1 MHz reading; add open/short/load compensation to FixtureCompensation.py. Decides whether the 2-wire range can
-  reach 50 MHz without hardware changes. The small capacitor then checks it independently.
+- [x] Clamp-plane LOAD (2026-12-07): open/short/load compensation in FixtureCompensation.py; a resistor of unknown
+  value across A-C (`fixture-compensation --state load [--kelvin] --pair AC`), read as R parallel C in 1-10 MHz.
+  It is 1000.3-1007 ohm, 0.1-0.7 pF in all 12 paths. Checked on sweeps from earlier days (not the resistor):
+  2-wire C33 of REVC_DUT 15.3 / 15.5 / 15.3 / 15.0 / 14.3 / 13.4 pF at 10/20/30/40/45/50 MHz (open/short only:
+  14.9 ... 4.2); reverse 15.3 ... 14.5 at 40 MHz. Electrolytic ESR stays positive to 50 MHz, L flat 85-88 nH to
+  45 MHz; empty clamps 0.04 pF at 50 MHz. 2-wire is now good to ~40 MHz. Most of the "problem 1" fwd/rev C33
+  split (13.87 vs 15.16 pF at 20 MHz) was this residual k: now 15.51 vs 15.35.
+  Kelvin only partly: AB-CD-K flat to 45 MHz, CD-AB-K still falls (11.9 pF at 50 MHz).
+- [ ] Load placements AB, CD, AD (`--pair`), both modes: the four cover all 16 paths; only AC is stored.
+- [ ] Re-run combine_modes with 2-wire above the split now that 2-wire is better than Kelvin at HF.
 - [x] Full Kelvin characterization (REVC_DUT_K_20261204) and 2-wire < 5 MHz + Kelvin above
       (combine_modes.py -> REVC_DUT_COMB_20261204): the modes agree within 0.3-3 % at 5 MHz on
       every config with both rails (ground states 17-19 float in Kelvin: 2-wire only).

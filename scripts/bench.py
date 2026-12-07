@@ -9,7 +9,7 @@ model and report of the rev B bring-up is reproducible from here.
     python bench.py spice REF              .lib (small-signal + broadband) and model-vs-data CSV
     python bench.py board-info             relay board identity, serial, temperature, coil supply, wear
     python bench.py fixture-paths          board-only series paths (cached per board identity)
-    python bench.py fixture-compensation [--short-bar-nh N] [--kelvin] [--state open|short]
+    python bench.py fixture-compensation [--short-bar-nh N] [--kelvin] [--state open|short|load] [--pair AC|AB|CD|AD]
                                            one-time clamp-plane OPEN/SHORT per path (operator steps)
     python bench.py column-map             every column / LINK loop relative to column A
     python bench.py drive                  amplitude permeability + LOAD vs drive level
@@ -196,7 +196,7 @@ def cmd_fixture_compensation(arguments):
                                      bode_ip=arguments.bode_ip, kelvin=arguments.kelvin)
         states = (arguments.state,) if arguments.state else ("open", "short")
         c.characterize_fixture_compensation(short_bar_h=arguments.short_bar_nh * 1e-9, states=states,
-                                            prompt=not arguments.state)
+                                            prompt=not arguments.state, load_pair=arguments.pair)
 
 
 def cmd_accuracy(arguments):
@@ -285,7 +285,10 @@ def main():
     p = sub.add_parser("fixture-compensation")
     p.add_argument("--short-bar-nh", type=float, default=0.0)
     p.add_argument("--kelvin", action="store_true")
-    p.add_argument("--state", choices=("open", "short"), help="measure this state only, no prompt")
+    p.add_argument("--state", choices=("open", "short", "load"),
+                   help="measure this state only, no prompt (load: a resistor across --pair)")
+    p.add_argument("--pair", default="AC", choices=("AC", "AB", "CD", "AD"),
+                   help="clamps holding the load resistor (all four placements cover every path)")
     p.set_defaults(func=cmd_fixture_compensation)
     sub.add_parser("column-map").set_defaults(func=lambda a: _instrument("column_map", a, "column_map"))
     sub.add_parser("drive").set_defaults(func=lambda a: _instrument("drive_sweep", a, "drive"))

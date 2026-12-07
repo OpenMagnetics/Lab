@@ -134,7 +134,8 @@ class MagneticCharacterizer:
             return data
         return fc.apply(data, entry)
 
-    def characterize_fixture_compensation(self, short_bar_h=0.0, states=("open", "short"), prompt=True):
+    def characterize_fixture_compensation(self, short_bar_h=0.0, states=("open", "short"), prompt=True,
+                                          load_pair="AC"):
         """One-time clamp-plane OPEN / SHORT, per signal path (operator steps).
 
         OPEN: nothing in the clamps. SHORT: a shorting bar (or a dummy header
@@ -142,7 +143,10 @@ class MagneticCharacterizer:
         positions. Each path is measured through its own automatic OSL, so
         the stored residuals are exactly what that OSL leaves. ``short_bar_h``
         declares the bar's own inductance (Keysight: define the short bar's
-        inductance), which is then not subtracted from the DUT.
+        inductance), which is then not subtracted from the DUT. LOAD: one
+        resistor of any value across the clamps ``load_pair`` (e.g. "AC"),
+        measured in every path that puts them on opposite rails and has no
+        load from an earlier placement (fc.LOAD_PAIRS covers all paths).
         """
         if self.offline:
             raise RuntimeError("fixture compensation needs the instruments")
@@ -151,7 +155,16 @@ class MagneticCharacterizer:
             if config["HI"] and config["LO"]:
                 paths.setdefault(self._compensation_key(number), number)
         prompts = {"open": "Remove the DUT: NOTHING in the clamps.",
-                   "short": "Fit the shorting bar across all four clamps (A, B, C, D; force and sense)."}
+                   "short": "Fit the shorting bar across all four clamps (A, B, C, D; force and sense).",
+                   "load": f"Fit one resistor (any value, 100 ohm - 1 kohm) across clamps "
+                           f"{load_pair[0]} and {load_pair[1]} only."}
+        a, c = load_pair
+
+        def takes_load(key, number):
+            hi, lo = set(rbc.CONFIGS[number]["HI"]), set(rbc.CONFIGS[number]["LO"])
+            stored = (self.compensation.entry(key) or {}).get("load_pair")
+            return ((a in hi and c in lo) or (c in hi and a in lo)) and stored in (None, load_pair)
+        load_paths = {key: number for key, number in paths.items() if takes_load(key, number)}
         if self.kelvin:
             # Empty Kelvin clamps leave each sense contact floating (bench
             # 2026-12-04: "opens" of 3-200 kohm at 100 kHz, tens of pF at
@@ -164,7 +177,10 @@ class MagneticCharacterizer:
                 input(f"\n{prompts[state]}  Press Enter to measure {len(paths)} paths...")
             else:
                 print(f"\n{state.upper()}: {prompts[state]} (operator confirmed)")
-            for key, number in paths.items():
+            for key, number in (load_paths if state == "load" else paths).items():
+                if state == "load" and not {"open_re", "short_re"} <= set(self.compensation.entry(key) or {}):
+                    print(f"  load  {key:12s} skipped: no open/short stored for this path")
+                    continue
                 self._set_config(number)
                 # Same correction as the capacitance sweeps: a USER OSL on this
                 # grid (the FULL one mis-corrects above ~20 MHz on rev C), so
@@ -175,9 +191,14 @@ class MagneticCharacterizer:
                     source_power_dbm=self.DRIVE_HIGH_BAND_DBM,
                     user_calibration=self.relay_board.set_calibration_mode)
                 f, z = fc.complex_z(tm.average_cycles(data))
-                self.compensation.put(key, state, f, z, short_bar_h, kelvin=self.kelvin)
+                self.compensation.put(key, state, f, z, short_bar_h, kelvin=self.kelvin, load_pair=load_pair)
                 index = int(numpy.argmin(abs(f - 1e5)))
-                print(f"  {state:5s} {key:12s} |Z|(100 kHz) = {abs(z[index]):.4g} ohm")
+                print(f"  {state:5s} {key:12s} |Z|(100 kHz) = {abs(z[index]):.4g} ohm", end="")
+                if state == "load":
+                    _, v = fc.load_value(f, self.compensation.entry(key))
+                    print(f"; load reads {v['r']:.3f} ohm, {v['l'] * 1e9:.2f} nH, {v['c'] * 1e12:.3f} pF "
+                          f"({fc.LOAD_FIT_BAND[0]/1e6:g}-{fc.LOAD_FIT_BAND[1]/1e6:g} MHz)", end="")
+                print()
         self.relay_board.reset()
         print(f"stored {self.compensation.save()}")
         return self.compensation.data

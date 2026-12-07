@@ -122,7 +122,8 @@ mode plus OPEN/SHORT/LOAD/CHECK using `scripts/RelayMapRevC.py`) -> `generate_fi
 writes). Analyses: `simulate_frontend.py` (Kelvin front-end), `simulate_calibration.py` and
 `kelvin_coupling.py` (SHORT-standard residuals). The driver picks the relay map from `*IDN?`
 (`revC`); calibration adds post-OSL check standards and clamp-plane fixture compensation
-(`scripts/FixtureCompensation.py`, `bench.py fixture-compensation`). Keep `RelayMapRevC.py`,
+(`scripts/FixtureCompensation.py`, `bench.py fixture-compensation`; open/short, plus a clamp-plane load of
+unknown value, `--state load --pair AC|AB|CD|AD`, which removes the on-board LOAD's residual above ~30 MHz). Keep `RelayMapRevC.py`,
 `verify_board.py`, `generate_firmware_map.py` and the schematic in step.
 
 ### Hardware generation flow (rev B)
