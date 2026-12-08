@@ -1,0 +1,31 @@
+{
+  "relay_board": "OpenMagnetics,RelayBoard,revC,2.0.0",
+  "bode_100": "OmicronLab,Bode100R2,LN604P,9.0",
+  "source_power_dbm": 13,
+  "load_ohm": 100.0,
+  "relay_board_serial": "2031373350485704003A0018",
+  "acquired": "2026-12-07T20:48:43",
+  "signal_path": "A-C-LBD",
+  "standards_raw_ohm": {
+    "OPEN": 5528542.6408,
+    "SHORT": 0.00069369340845,
+    "LOAD": 100.00366084
+  },
+  "standards_checked": "through_fresh_osl",
+  "short_residual_ohm": 0.00035676509178,
+  "check_standards": {
+    "CHECK_R1": {
+      "value": 1.121372160945031,
+      "nominal": 1.0,
+      "tolerance": 0.15,
+      "pass": true
+    },
+    "CHECK_C10": {
+      "value": 1.0006596625601697e-11,
+      "nominal": 1e-11,
+      "tolerance": 0.1,
+      "pass": true
+    }
+  },
+  "fixture_temperature_c": 18.101
+}

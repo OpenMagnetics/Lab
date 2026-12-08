@@ -1,0 +1,15 @@
+{
+  "relay_board": "OpenMagnetics,RelayBoard,revB,1.2.0",
+  "bode_100": "OmicronLab,Bode100R2,LN604P,9.0",
+  "source_power_dbm": 13,
+  "load_ohm": 100.0,
+  "acquired": "2026-10-11T00:32:38",
+  "signal_path": "AC-B",
+  "standards_raw_ohm": {
+    "OPEN": 1799190.7187,
+    "SHORT": 0.0025691316574,
+    "LOAD": 99.998376075
+  },
+  "standards_checked": "before_osl",
+  "short_residual_ohm": 0.0038711901429
+}
